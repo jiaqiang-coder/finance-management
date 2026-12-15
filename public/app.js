@@ -674,7 +674,7 @@ function renderCashflowChart(report){
 }
 
 let investmentData=null,investmentRequest=0,investmentRequestId=null,investmentBusy=false;
-const investmentTypes={adjustment:'持仓修正',opening:'期初持仓',buy:'买入',sell:'卖出',cash_opening:'期初现金',deposit:'入金',withdraw:'出金'};
+const investmentTypes={cash_adjustment:'现金余额修正',adjustment:'持仓修正',opening:'期初持仓',buy:'买入',sell:'卖出',cash_opening:'期初现金',deposit:'入金',withdraw:'出金'};
 function investmentBooks(){const id=Number(el('investmentAccount').value);return (investmentData?.books||[]).filter(b=>!id||b.id===id);}
 function investmentTab(name){document.querySelectorAll('[data-invest-tab]').forEach(b=>b.classList.toggle('active',b.dataset.investTab===name));document.querySelectorAll('[data-invest-panel]').forEach(p=>p.hidden=p.dataset.investPanel!==name);if(name==='analysis')renderHoldingTrend();}
 async function loadInvestments(){
@@ -692,12 +692,15 @@ function renderInvestments(){
  const status=[books.length?`已读取 ${books.length} 个账户；数据保存在服务器。`:'先新建投资账户，或关联现有股票资产，避免重复统计。',investmentData.providerConfigured?`每日北京时间 08:00 后更新前一天及之前最近交易日收盘价，休市沿用最近收盘价；来源：${investmentData.quoteProvider||'行情服务'}。`:'尚未更新：未配置自动行情；保留原报价，录入价格只作参考。',...books.filter(b=>!b.complete).map(b=>b.name+' 缺少 '+b.missing.join('、')+'；保留资产总览上次估值。'),...(books.some(b=>b.fx.stale)?['汇率未同步或已过期，请检查汇率管理。']:[]),investmentData.latestJob?.message||''];el('investmentStatus').textContent=status.filter(Boolean).join('\n');
  for(const [id,key] of [['investmentNet','netValueCny'],['investmentUnrealized','unrealizedCny'],['investmentRealized','realizedCny']]){const n=complete?sum(key):null;el(id).textContent=n===null?'—':id==='investmentNet'?money.format(n):changeText(n);el(id).className=id==='investmentNet'?'':changeClass(n);}
  const total=complete?sum('netValueCny'):0,allocation=held.slice().sort((a,b)=>(b.marketValueCny||0)-(a.marketValueCny||0)).map(p=>{const percentage=total>0&&p.marketValueCny!==null?p.marketValueCny/total*100:null;return `<div class="investment-bar-row"><span>${escapeHtml(p.name)}</span><div class="investment-bar"><span style="width:${Math.min(100,percentage||0)}%"></span></div><span class="num">${percentage===null?'—':percentage.toFixed(1)+'%'}</span></div>`;}).join('');renderInvestmentPie(books);renderHoldingTrend();el('investmentRisk').innerHTML=allocation||'<p class="empty-state">暂无持仓数据</p>';
- el('investmentCash').innerHTML=books.map(b=>`<p class="investment-small">${escapeHtml(b.name)}</p>${Object.entries(b.cash).map(([c,v])=>`<div class="investment-cash-row"><span>${c}</span><span>${txMoney(v,c)}</span></div>`).join('')}`).join('')||'<p class="empty-state">尚未建立账户</p>';
+ el('investmentCash').innerHTML=books.map(b=>`<h3>${escapeHtml(b.name)}</h3>${Object.entries(b.cash).map(([c,v])=>`<div class="investment-cash-row"><span>${c}</span><span class="num">${txMoney(v,c)}</span><button class="link-btn" data-cash-edit="${c}" data-book="${b.id}" aria-label="编辑${escapeHtml(b.name)} ${c} 现金余额">编辑</button></div>`).join('')}`).join('')||'<p class="empty-state">尚未建立账户</p>';
+ el('investmentCash').querySelectorAll('[data-cash-edit]').forEach(button=>{
+  button.onclick=()=>editCashBalance(books.find(b=>b.id===Number(button.dataset.book)),button.dataset.cashEdit);
+ });
  const rows=document.querySelector('#investmentHoldings tbody');rows.innerHTML=held.map(p=>`<tr><td>${escapeHtml(p.name)}<br><small>${escapeHtml(p.symbol)} · ${escapeHtml(p.exchange)}<br>${escapeHtml(p.bookName)}</small></td><td>${p.quantity.toLocaleString('zh-CN',{maximumFractionDigits:6})}</td><td>${txMoney(p.averageCost,p.currency)} / ${p.price===null?'—':investmentQuoteText(p)}<br><small>${escapeHtml(p.quoteSource||'暂无报价')}<br>${escapeHtml(p.quoteDate||'')}</small></td><td class="num">${p.marketValueCny===null?'—':money.format(p.marketValueCny)}<br><span class="${changeClass(p.unrealizedCny)}">${changeText(p.unrealizedCny)}</span></td><td><div class="investment-quote"><button class="btn" data-invest-edit="${p.id}" data-book="${p.bookId}">编辑</button><button class="btn" data-invest-buy="${p.id}" data-book="${p.bookId}">买</button><button class="btn" data-invest-sell="${p.id}" data-book="${p.bookId}">卖</button><button class="btn" data-invest-quote="${p.id}">报价</button></div></td></tr>`).join('')||'<tr><td colspan="5" class="empty-state">暂无持仓，请添加期初股票或记录买入</td></tr>';
  document.querySelectorAll('[data-invest-edit]').forEach(b=>b.onclick=()=>openInvestmentEdit(positions.find(p=>p.id===Number(b.dataset.investEdit)&&p.bookId===Number(b.dataset.book))));
  document.querySelectorAll('[data-invest-buy],[data-invest-sell]').forEach(b=>b.onclick=()=>{el('investmentAccount').value=b.dataset.book;const id=Number(b.dataset.investBuy||b.dataset.investSell),p=positions.find(p=>p.id===id&&p.bookId===Number(b.dataset.book));openInvestmentEvent(b.dataset.investBuy?'buy':'sell',p);});document.querySelectorAll('[data-invest-quote]').forEach(b=>b.onclick=()=>openInvestmentQuote(positions.find(p=>p.id===Number(b.dataset.investQuote))));
- const events=books.flatMap(b=>b.events.map((e,i)=>({...e,bookName:b.name,last:i===b.events.length-1,security:b.positions.find(p=>p.id===e.security_id)}))).sort((a,b)=>b.day.localeCompare(a.day)||b.id-a.id);
- document.querySelector('#investmentRecords tbody').innerHTML=events.map(e=>`<tr><td>${e.day}<br><small>${escapeHtml(e.bookName)}</small></td><td>${investmentTypes[e.type]}<br>${escapeHtml(e.security?.name||e.currency)}</td><td>${e.security?`${e.quantity} 股 / ${txMoney(e.price,e.currency)}<br><small>费用 ${txMoney(e.fee,e.currency)}</small>`:txMoney(e.amount,e.currency)}</td><td>${e.last?`<button class="btn" data-invest-void="${e.id}">撤销最近记录</button>`:'—'}</td></tr>`).join('')||'<tr><td colspan="4" class="empty-state">暂无交易记录</td></tr>';
+ const events=books.flatMap(b=>b.events.map((e,i)=>({...e,bookName:b.name,last:i===b.events.length-1,security:e.securityName?{name:e.securityName}:b.positions.find(p=>p.id===e.security_id)}))).sort((a,b)=>b.day.localeCompare(a.day)||b.id-a.id);
+ document.querySelector('#investmentRecords tbody').innerHTML=events.map(e=>`<tr><td>${e.day}<br><small>${escapeHtml(e.bookName)}</small></td><td>${investmentTypes[e.type]}<br>${escapeHtml(e.security?.name||e.currency)}</td><td>${e.security?`${e.quantity} 股 / ${txMoney(e.price,e.currency)}<br><small>费用 ${txMoney(e.fee,e.currency)}</small>`:e.type==='cash_adjustment'?changeText(e.amount,e.currency):txMoney(e.amount,e.currency)}</td><td>${e.last?`<button class="btn" data-invest-void="${e.id}">撤销最近记录</button>`:'—'}</td></tr>`).join('')||'<tr><td colspan="4" class="empty-state">暂无交易记录</td></tr>';
  document.querySelectorAll('[data-invest-void]').forEach(b=>b.onclick=async()=>{if(investmentBusy||!confirm('确认撤销这笔记录并回算持仓和现金？历史日终快照保留。'))return;investmentBusy=true;b.disabled=true;try{await api('/app/fm/api/investments/events/'+b.dataset.investVoid+'/void',{method:'POST'});await refreshInvestments();showToast('已撤销并回算');}catch(e){showToast(e.message);}finally{investmentBusy=false;b.disabled=false;}});
 }
 function investmentEventFields(){
@@ -723,6 +726,33 @@ function openInvestmentQuote(p){
  let panel=el('investmentQuotePanel');if(panel)panel.remove();panel=document.createElement('article');panel.id='investmentQuotePanel';panel.className='card section-card investment-section';panel.innerHTML=`<h2>维护参考报价 · ${escapeHtml(p.name)}</h2><form id="investmentQuoteForm"><div class="form-grid" style="margin-top:18px"><div class="field"><label for="investmentQuotePrice">每股价格（${p.currency}）</label><input id="investmentQuotePrice" type="number" min="0.000001" step="any" required value="${p.price??''}"></div><div class="field"><label for="investmentQuoteTime">报价时间（浏览器本地时区）</label><input id="investmentQuoteTime" type="datetime-local" required></div></div><p id="investmentQuoteError" class="field-error" role="alert"></p><div class="toolbar-right" style="margin-top:18px"><button class="btn" type="button" id="investmentQuoteCancel">取消</button><button class="btn primary" id="investmentQuoteSave">保存参考报价</button></div></form>`;
  document.querySelector('[data-invest-panel="holdings"]').prepend(panel);const now=new Date();el('investmentQuoteTime').value=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,16);el('investmentQuoteCancel').onclick=()=>panel.remove();
  el('investmentQuoteForm').onsubmit=async e=>{e.preventDefault();if(investmentBusy)return;investmentBusy=true;el('investmentQuoteSave').disabled=true;try{const date=new Date(el('investmentQuoteTime').value);if(!Number.isFinite(+date))throw Error('请填写有效时间');await api('/app/fm/api/investments/quotes',{method:'PUT',body:JSON.stringify({securityId:p.id,price:Number(el('investmentQuotePrice').value),quotedAt:date.toISOString()})});panel.remove();await refreshInvestments();showToast('参考报价已更新；启用每日同步后将使用交易日收盘价，数量和现金不变');}catch(e){if(el('investmentQuoteError'))el('investmentQuoteError').textContent=e.message;else showToast(e.message);}finally{investmentBusy=false;if(el('investmentQuoteSave'))el('investmentQuoteSave').disabled=false;}};
+}
+function editCashBalance(book,currency){
+ if(!book||investmentBusy)return;
+ const dialog=el('cashEditor'),input=el('cashBalance'),save=el('cashSave'),cancel=el('cashCancel'),error=el('cashEditorError');
+ const before=book.cash[currency],requestId=crypto.randomUUID();
+ el('cashEditorAccount').textContent=book.name+' · '+currency+' · 当前余额 '+txMoney(before,currency);
+ input.value=before.toFixed(2);error.textContent='';
+ const preview=()=>{
+  const valid=input.validity.valid&&Number.isFinite(input.valueAsNumber);
+  const diff=input.valueAsNumber-before;
+  el('cashDifference').textContent=valid?'调整金额 '+changeText(diff,currency):'请输入非负金额，最多两位小数';
+  save.disabled=!valid||Math.abs(diff)<.005;
+ };
+ input.oninput=preview;preview();
+ dialog.oncancel=e=>{if(investmentBusy)e.preventDefault();};
+ cancel.onclick=()=>dialog.close();
+ el('cashEditorForm').onsubmit=async e=>{
+  e.preventDefault();if(investmentBusy||save.disabled)return;
+  investmentBusy=true;save.disabled=cancel.disabled=input.disabled=true;error.textContent='';
+  try{
+   await api('/app/fm/api/investments/accounts/'+book.id+'/cash/'+currency,{method:'PUT',body:JSON.stringify({balance:input.valueAsNumber,expectedVersion:book.version,requestId})});
+   dialog.close();
+   await refreshInvestments().catch(()=>showToast('已保存，部分汇总需刷新页面查看'));
+  }catch(err){error.textContent=err.message;}
+  finally{investmentBusy=false;cancel.disabled=input.disabled=false;preview();}
+ };
+ dialog.showModal();input.select();
 }
 function bindInvestments(){
  el('investmentDays').onchange=renderHoldingTrend;

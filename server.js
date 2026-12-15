@@ -605,7 +605,7 @@ function invReplay(accountId){
  const events=db.prepare('SELECT * FROM investment_events WHERE account_id=? AND voided=0 ORDER BY day,id').all(accountId),positions=new Map(),cash={CNY:0,USD:0,HKD:0},realized={CNY:0,USD:0,HKD:0},fees={CNY:0,USD:0,HKD:0};
  for(const e of events){
   const c=e.currency;
-  if(['cash_opening','deposit','withdraw'].includes(e.type)){cash[c]=invRound(cash[c]+(e.type==='withdraw'?-e.amount:e.amount));if(cash[c]<0)invError(c+'现金不足');continue;}
+  if(['cash_opening','deposit','withdraw','cash_adjustment'].includes(e.type)){cash[c]=invRound(cash[c]+(e.type==='withdraw'?-e.amount:e.amount));if(cash[c]<0)invError(c+'现金不足');continue;}
   const p=positions.get(e.security_id)||{security_id:e.security_id,quantity:0,cost:0,realized:0,fees:0};
   if(e.type==='adjustment'){
    p.quantity=e.quantity;p.cost=invPrecision(e.quantity*e.price);p.display_name=JSON.parse(e.request_body).name;
@@ -665,6 +665,11 @@ setInterval(invRecordDay,60000).unref();
 function invBookVersion(accountId){const v=db.prepare('SELECT MAX(id) AS latest,COALESCE(SUM(voided),0) AS voidCount FROM investment_events WHERE account_id=?').get(accountId);return `${v.latest||0}:${v.voidCount}`;}
 function invOverview(){
  const books=db.prepare('SELECT a.id,a.name FROM investment_books b JOIN accounts a ON a.id=b.account_id ORDER BY a.id').all().map(a=>({...invValuation(a.id),id:a.id,name:a.name,version:invBookVersion(a.id)}));
+ for(const book of books){
+  const names=new Map(book.positions.map(p=>[p.id,p.name]));
+  for(const e of book.events)if(e.security_id)e.securityName=names.get(e.security_id);
+  book.positions=book.positions.filter(p=>p.quantity>0);
+ }
  const today=shanghaiDay();
  const history=db.prepare('SELECT day,account_id,amount FROM investment_values WHERE day BETWEEN ? AND ? ORDER BY day').all(changeDay(today,-89),today);
  const days=history.length?Math.round((dayStart(today)-dayStart(history[0].day))/DAY_MS)+1:0;
@@ -677,11 +682,18 @@ function invSaveEvent(accountId,b){
  if(typeof b.requestId!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(b.requestId))invError('缺少有效请求编号，请刷新后重试');
  const requestBody=JSON.stringify(b),existing=db.prepare('SELECT id,account_id,request_body,voided FROM investment_events WHERE request_id=?').get(b.requestId);
  if(existing){if(existing.voided)invError('这笔记录已撤销，请用新请求重新录入',409);if(existing.account_id!==accountId||existing.request_body!==requestBody)invError('请求编号已用于另一笔记录',409);return {id:existing.id,repeated:true};}
- if(!['opening','buy','sell','adjustment','cash_opening','deposit','withdraw'].includes(b.type)||!validTxDay(b.day)||b.day>shanghaiDay())invError('记录类型或日期无效，不能录入未来成交');
+ if(!['opening','buy','sell','adjustment','cash_opening','deposit','withdraw','cash_adjustment'].includes(b.type)||!validTxDay(b.day)||b.day>shanghaiDay())invError('记录类型或日期无效，不能录入未来成交');
  const latest=db.prepare('SELECT day FROM investment_events WHERE account_id=? AND voided=0 ORDER BY day DESC,id DESC LIMIT 1').get(accountId);
  if(latest&&b.day<latest.day)invError('请按日期顺序录入；补录旧记录前先撤销后续记录');
  let currency=b.currency,security=null,quantity=0,price=0,fee=0,amount=0;
- if(['cash_opening','deposit','withdraw'].includes(b.type)){
+ if(b.type==='cash_adjustment'){
+  if(b.day!==shanghaiDay()||!txCurrencies.includes(currency))invError('请核对日期和币种');
+  if(b.expectedVersion!==invBookVersion(accountId))invError('账户记录已变化，请刷新后重新核对余额',409);
+  const balance=invNumber(b.balance,'现金余额');
+  if(invRound(balance)!==balance)invError('余额最多两位小数');
+  amount=invRound(balance-invReplay(accountId).cash[currency]);
+  if(!amount)invError('现金余额没有变化');
+ }else if(['cash_opening','deposit','withdraw'].includes(b.type)){
   if(!txCurrencies.includes(currency))invError('币种无效');amount=invRound(invNumber(b.amount,'现金金额',true));if(!amount)invError('现金金额至少 0.01');
   if(b.type==='cash_opening'&&db.prepare("SELECT id FROM investment_events WHERE account_id=? AND currency=? AND voided=0 AND type!='opening' LIMIT 1").get(accountId,currency))invError('该币种已有记录，后续资金请使用入金或出金');
  }else{
@@ -848,6 +860,13 @@ async function investmentApi(req,res,pathname){
     const last=db.prepare('SELECT id FROM investment_events WHERE account_id=? AND voided=0 ORDER BY day DESC,id DESC LIMIT 1').get(e.account_id);if(last.id!==e.id)invError('只能撤销该账户最近一笔，请先撤销后续记录',409);
     db.prepare('UPDATE investment_events SET voided=1 WHERE id=?').run(e.id);invSync(e.account_id,true);
    });json(res,200,{ok:true});return true;
+  }
+  const cashRoute=pathname.match(/^\/api\/investments\/accounts\/(\d+)\/cash\/(CNY|USD|HKD)$/);
+  if(cashRoute&&req.method==='PUT'){
+   const {balance,requestId,expectedVersion}=await readBody(req);
+   const body={type:'cash_adjustment',currency:cashRoute[2],day:shanghaiDay(),balance,requestId,expectedVersion};
+   const result=invAtomic(()=>invSaveEvent(Number(cashRoute[1]),body));
+   json(res,200,result);return true;
   }
   const holding=pathname.match(/^\/api\/investments\/accounts\/(\d+)\/holdings\/(\d+)$/);
   if(holding&&req.method==='PUT'){

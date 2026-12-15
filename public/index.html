@@ -376,6 +376,15 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 
   </style>
 <style>
+#cashEditor{width:min(400px,calc(100% - 32px));border:1px solid var(--line);border-radius:16px;padding:24px;color:var(--ink);box-shadow:0 20px 60px #15272d25}
+#cashEditor::backdrop{background:#132c3359}
+#cashEditor h2{margin:0;font-size:19px}
+#cashEditor .field{margin:20px 0 10px}
+#cashEditor .toolbar-right{margin-top:20px;justify-content:flex-end}
+#cashEditorError{color:#b8463d}
+#investmentCash .investment-cash-row{display:grid;grid-template-columns:auto 1fr auto;align-items:center;padding:10px 0}
+#investmentCash .num{text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#investmentCash h3{margin:20px 0 0;font-size:14px}
 #holdingReadout{margin:20px 0 6px;color:var(--green);font-variant-numeric:tabular-nums}
 #holdingMetrics strong{font-variant-numeric:tabular-nums}
 #holdingChart [role=button]{cursor:pointer}
@@ -619,6 +628,17 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 <div aria-live="polite" class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
 
-<script src="/app/fm/app.js?v=investment-analysis-20261215"></script>
+<dialog id="cashEditor" aria-labelledby="cashEditorTitle">
+<form id="cashEditorForm">
+ <h2 id="cashEditorTitle">编辑现金余额</h2>
+ <p id="cashEditorAccount" class="investment-small"></p>
+ <div class="field"><label for="cashBalance">实际现金余额</label><input id="cashBalance" type="number" required min="0" max="10000000000" step="0.01" inputmode="decimal" autofocus></div>
+ <div id="cashDifference" role="status"></div>
+ <p class="investment-small">差额会记入交易记录，不计入投资收益，也不会改动银行账户。</p>
+ <div id="cashEditorError" role="alert"></div>
+ <div class="toolbar-right"><button type="button" class="btn" id="cashCancel">取消</button><button class="btn primary" id="cashSave">保存余额</button></div>
+</form>
+</dialog>
+<script src="/app/fm/app.js?v=cash-edit-20261215"></script>
 </body>
 </html>

@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory() as tmp:
   # An ABA-style stale form (edit then undo) is still rejected by the version guard.
   call(route,{**edit,'requestId':str(uuid.uuid4())},method='PUT',expected=409)
   zero={**edit,'name':'已核对清零','quantity':0,'averageCost':0,'expectedVersion':book()['version'],'requestId':str(uuid.uuid4())}
-  zero_id=call(route,zero,method='PUT')[0]['id'];assert book()['positions'][0]['quantity']==0
+  zero_id=call(route,zero,method='PUT')[0]['id'];assert not book()['positions'] and book()['events'][-1]['securityName']=='已核对清零'
   assert book()['cash']==before['cash']
   call('investments/events/'+str(zero_id)+'/void',{})
   assert book()['positions'][0]['quantity']==10
@@ -197,6 +197,28 @@ with tempfile.TemporaryDirectory() as tmp:
   rows=[r for r in overview['history'] if r['day']==today and r['account_id']==ident]
   assert len(rows)==1 and rows[0]['amount']==sum(p['marketValueCny'] for p in b['positions'])
   assert rows[0]['amount']<b['netValueCny']
+  # Absolute cash edits post only the delta. Replays, stale forms, reversals and zero are safe.
+  cash_route=f'investments/accounts/{ident}/cash/USD'
+  before=book()
+  edit_cash={'balance':1200.25,'expectedVersion':before['version'],'requestId':str(uuid.uuid4())}
+  call(cash_route,edit_cash,method='PUT',expected=401,auth=False)
+  for value in [-1,1.111,None,'0',False]:
+   call(cash_route,{**edit_cash,'balance':value},method='PUT',expected=400)
+  first=call(cash_route,edit_cash,method='PUT')[0]
+  assert call(cash_route,edit_cash,method='PUT')[0]['repeated']
+  after=book()
+  assert after['cash']['USD']==1200.25 and after['events'][-1]['amount']==200.25
+  assert after['positions']==before['positions'] and after['realized']==before['realized']
+  assert abs(after['netValueCny']-before['netValueCny']-round(200.25*7.1,2))<.011
+  call(cash_route,{**edit_cash,'requestId':str(uuid.uuid4())},method='PUT',expected=409)
+  zero_cash={'balance':0,'expectedVersion':after['version'],'requestId':str(uuid.uuid4())}
+  last=call(cash_route,zero_cash,method='PUT')[0]
+  stop();start()
+  assert book()['cash']['USD']==0 and book()['events'][-1]['amount']==-1200.25
+  call('investments/events/'+str(last['id'])+'/void',{})
+  assert book()['cash']==after['cash']
+  call('investments/events/'+str(first['id'])+'/void',{})
+  assert book()['cash']==before['cash'] and not call('transactions')[0]['transactions']
   # Base account and preexisting values survive additive migration and restart.
   assert any(a['id']==old and a['value_cny']==100 for a in call('accounts')[0]['accounts'])
  finally:
