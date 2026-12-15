@@ -1273,6 +1273,170 @@ function sendStatic(req, res, pathname) {
   return true;
 }
 
+// Daily asset email. Only the four runtime files are installed by the updater.
+db.exec(`CREATE TABLE IF NOT EXISTS digest_settings(id INTEGER PRIMARY KEY CHECK(id=1),payload TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS digest_jobs(day TEXT PRIMARY KEY,status TEXT NOT NULL,attempts INTEGER NOT NULL,at INTEGER NOT NULL);`);
+const digestKey=crypto.scryptSync(APP_PASSWORD,'hengzi-mail-v1',32);
+const smtpHosts=new Map(['qq.com','163.com','126.com','gmail.com'].map(d=>[d,'smtp.'+d]));
+function readDigest(){
+ const row=db.prepare('SELECT payload FROM digest_settings WHERE id=1').get();
+ if(!row)return {};
+ try{
+  const data=Buffer.from(row.payload,'base64');
+  const dec=crypto.createDecipheriv('aes-256-gcm',digestKey,data.subarray(0,12));
+  dec.setAuthTag(data.subarray(12,28));
+  return JSON.parse(Buffer.concat([dec.update(data.subarray(28)),dec.final()]));
+ }catch{return {unreadable:true};}
+}
+const defaultDigestTime='09:00';
+const digestDue=(day,time=defaultDigestTime)=>Date.parse(day+'T'+time+':00+08:00');
+function digestStatus(){
+ const c=readDigest();
+ return {sendTime:c.sendTime||defaultDigestTime,sender:c.sender||'',recipient:c.recipient||'',enabled:!!c.enabled,hasSecret:!!c.secret,
+  unreadable:!!c.unreadable,revision:c.revision||'',last:db.prepare('SELECT * FROM digest_jobs ORDER BY day DESC LIMIT 1').get()};
+}
+function saveDigest(input,now=Date.now()){
+ const old=readDigest();
+ if(input?.revision!==(old.revision||''))return '配置已变动，请刷新后重试';
+ const sender=String(input.sender||'').trim(),recipient=String(input.recipient||'').trim();
+ const valid=s=>s.length<=254&&/^[a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*@(?:[a-z0-9-]+\.)+[a-z]{2,63}$/i.test(s);
+ if(!valid(sender)||!valid(recipient))return '请输入有效的发件邮箱和单个收件邮箱';
+ const host=smtpHosts.get(sender.split('@')[1].toLowerCase());
+ if(!host)return '发件邮箱支持 QQ、163、126 和 Gmail';
+ const secret=String(input.secret||'').trim()||(sender===old.sender?old.secret:'');
+ if(!secret||!/^[!-~]{1,256}$/.test(secret))return '请填写发件邮箱的 SMTP 授权码，去掉空格';
+ const enabled=input.enabled===true;
+ const today=shanghaiDay(now);
+ const previous=old.sendTime||defaultDigestTime;
+ const sendTime=input.sendTime===undefined?previous:input.sendTime;
+ if(typeof sendTime!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(sendTime))return '发送时间应为 00:00 至 23:59';
+ const start=old.enabled&&sendTime===previous?old.start:changeDay(today,now>=digestDue(today,sendTime)?1:0);
+ const data={sender,host,recipient,secret,enabled,sendTime,start,revision:crypto.randomUUID()};
+ const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',digestKey,iv);
+ const body=Buffer.concat([cipher.update(JSON.stringify(data)),cipher.final()]);
+ db.prepare('INSERT OR REPLACE INTO digest_settings VALUES(1,?)').run(Buffer.concat([iv,cipher.getAuthTag(),body]).toString('base64'));
+}
+function assetDigest(day){
+ const load=d=>{
+  const row=db.prepare('SELECT payload FROM daily_snapshots WHERE day=?').get(d);
+  if(!row)return null;
+  const snap=JSON.parse(row.payload),items=snap.items.filter(i=>i.kind==='asset').map(i=>({...i,cents:moneyCents(i.value_cny)}));
+  const total=items.reduce((n,i)=>n+i.cents,0);
+  if(!Number.isSafeInteger(total)||total!==moneyCents(snap.totals.CNY.assets))throw Error('快照金额不一致');
+  return {items,total};
+ };
+ const prevDay=changeDay(day,-1),current=load(day),prev=load(prevDay);
+ if(!current)return null;
+ const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+ const money=n=>(n/100).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
+ const pct=v=>(v*100).toFixed(2)+'%';
+ const row=(name,n,b,style='')=>{
+  const diff=n-b,sign=diff>0?'+':'',color=diff>0?'#11745d':diff<0?'#be5036':'#70818c';
+  const change=!prev?'暂无对比':b===undefined?'新增':sign+money(diff)+(b?' ('+sign+pct(diff/b)+')':'');
+  return `<tr style="${style}"><td align="left">${esc(name)}</td><td>${money(n)}</td><td>${current.total?pct(n/current.total):'—'}</td><td style="color:${color}">${change}</td></tr>`;
+ };
+ const groups=items=>{
+  const map=new Map();
+  for(const item of items){
+   const key=item.category||'未分类';
+   if(!map.has(key))map.set(key,{items:[],sum:0});
+   const g=map.get(key);g.items.push(item);g.sum+=item.cents;
+  }
+  return map;
+ };
+ const old=groups(prev?.items||[]),byId=new Map(prev?.items.map(i=>[i.id,i.cents]));
+ const seen=new Set(current.items.map(i=>i.id));
+ let rows=row('总资产',current.total,prev?.total,'font-weight:bold;background:#dff3ed');
+ for(const [name,g] of [...groups(current.items)].sort((a,b)=>b[1].sum-a[1].sum)){
+  rows+=row(name,g.sum,old.get(name)?.sum,'font-weight:bold;background:#eff4f7');
+  for(const i of g.items.sort((a,b)=>b.cents-a.cents))rows+=row('　'+i.name,i.cents,byId.get(i.id));
+  old.delete(name);
+ }
+ for(const [name,g] of old)rows+=row(name+'（已移出）',0,g.sum,'background:#eff4f7');
+ for(const i of prev?.items||[])if(!seen.has(i.id))rows+=row(i.name+'（已移出）',0,i.cents);
+ return `<div style="font:14px/1.6 sans-serif;color:#20373c"><h2>衡资 · 资产日报</h2>
+ <p>${day} 北京时间日终 · 人民币元 · ${prev?'较 '+prevDay+' 日终':'缺少前一日快照'}</p>
+ <table width="100%" cellpadding="7" cellspacing="0" style="font-size:13px;text-align:right"><tr><th align="left">分类 / 账户</th><th>余额</th><th>占总资产</th><th>日变动（幅度）</th></tr>${rows}</table>
+ <p>分类行是小计。按账本当日折算金额统计，包含汇率及资金进出影响。前值为零时不计算变动率。</p></div>`;
+}
+async function sendDigest(c,subject,html){
+ const socket=require('node:tls').connect({host:c.host,servername:c.host,port:465,minVersion:'TLSv1.2',rejectUnauthorized:true});
+ const timer=setTimeout(()=>socket.destroy(),30000);
+ let submitted=false;
+ try{
+  await new Promise((resolve,reject)=>{socket.once('secureConnect',resolve);socket.once('error',reject);socket.once('close',()=>reject(Error('SMTP closed')));});
+  const stream=socket[Symbol.asyncIterator]();
+  let buf='';
+  async function step(code,line){
+   if(line!==undefined)socket.write(line+'\r\n');
+   for(;;){
+    while(!buf.includes('\n')){
+     const part=await stream.next();
+     if(part.done)throw Error('SMTP closed');
+     buf+=part.value.toString();
+     if(buf.length>65536)throw Error('SMTP reply too long');
+    }
+    const end=buf.indexOf('\n'),reply=buf.slice(0,end).trimEnd();
+    buf=buf.slice(end+1);
+    if(reply.slice(0,3)!==String(code)){submitted=false;throw Error('SMTP rejected');}
+    if(reply[3]!=='-')return;
+   }
+  }
+  const b64=s=>Buffer.from(s).toString('base64');
+  await step(220);await step(250,'EHLO hengzi.local');
+  await step(334,'AUTH LOGIN');await step(334,b64(c.sender));await step(235,b64(c.secret));
+  await step(250,'MAIL FROM:<'+c.sender+'>');await step(250,'RCPT TO:<'+c.recipient+'>');
+  await step(354,'DATA');
+  if(readDigest().revision!==c.revision)throw Error('配置已变更');
+  const msg=[`From: <${c.sender}>`,`To: <${c.recipient}>`,'Date: '+new Date().toUTCString(),
+   'Subject: =?UTF-8?B?'+b64(subject)+'?=','MIME-Version: 1.0','Content-Type: text/html; charset=UTF-8',
+   'Content-Transfer-Encoding: base64','',b64(html).match(/.{1,76}/g).join('\r\n'),'.'].join('\r\n');
+  submitted=true;
+  await step(250,msg);
+  socket.write('QUIT\r\n');
+ }catch{throw Object.assign(Error('邮件未确认'),{uncertain:submitted});}
+ finally{clearTimeout(timer);socket.destroy();}
+}
+async function dailyDigest(now=Date.now()){
+ const today=shanghaiDay(now),day=changeDay(today,-1);
+ const c=readDigest();
+ if(!c.enabled||today<c.start||now<digestDue(today,c.sendTime))return;
+ const won=db.prepare(`INSERT INTO digest_jobs VALUES(?,'sending',1,?)
+ ON CONFLICT(day) DO UPDATE SET status='sending',attempts=attempts+1,at=excluded.at
+ WHERE status='failed' AND attempts<3 AND at<=excluded.at-900000`).run(day,now);
+ if(!won.changes)return;
+ let state;
+ try{
+  closeTrendDays(now);
+  const html=assetDigest(day);
+  if(html){await sendDigest(c,'衡资资产日报 · '+day,html);state='sent';}
+  else state='missing';
+ }catch(e){state=e.uncertain?'unknown':'failed';}
+ db.prepare('UPDATE digest_jobs SET status=? WHERE day=?').run(state,day);
+}
+db.exec("UPDATE digest_jobs SET status='unknown' WHERE status='sending'");
+const digestTick=()=>dailyDigest().catch(()=>console.error('资产日报任务异常'));
+setInterval(digestTick,60000).unref();
+digestTick();
+let testingDigest=false;
+async function digestApi(req,res,path){
+ if(req.method==='GET'&&path==='/api/digest')return json(res,200,digestStatus());
+ if(req.method!=='POST'||!/^application\/json\b/i.test(req.headers['content-type']||''))return json(res,400,{error:'请求格式无效'});
+ const input=await readBody(req,4096);
+ if(path==='/api/digest'){
+  const error=saveDigest(input);
+  return error?json(res,400,{error}):json(res,200,digestStatus());
+ }
+ const c=readDigest();
+ if(!c.secret||input?.revision!==c.revision||testingDigest)return json(res,409,{error:'请先保存最新设置并等待上次测试完成'});
+ testingDigest=true;
+ try{
+  await sendDigest(c,'衡资 · 邮件配置测试','衡资邮件配置测试成功。本邮件不包含账本数据。');
+  return json(res,200,{ok:true});
+ }catch{return json(res,502,{error:'未确认发送，请检查邮箱 SMTP 服务、授权码和服务器 465 端口连接。'});}
+ finally{testingDigest=false;}
+}
+
 async function api(req, res, pathname, searchParams) {
   if (pathname === '/api/login' && req.method === 'POST') {
     const body = await readBody(req);
@@ -1291,6 +1455,7 @@ async function api(req, res, pathname, searchParams) {
     res.setHeader('Set-Cookie', 'hz_session=; HttpOnly; SameSite=Strict; Secure; Path=/app/fm; Max-Age=0');
     return json(res, 200, { ok: true });
   }
+  if (pathname === '/api/digest' || pathname === '/api/digest/test') return digestApi(req,res,pathname);
   if(await assistantApi(req,res,pathname))return;
   if(await investmentApi(req,res,pathname))return;
   if (pathname === '/api/fx/history' && req.method === 'GET') return json(res,200,{history:db.prepare('SELECT * FROM fx_history ORDER BY quoted_on DESC LIMIT 90').all(),jobs:db.prepare('SELECT * FROM fx_jobs ORDER BY day DESC LIMIT 7').all(),schedule:'每天北京时间 01:10 自动同步；服务器停机后恢复会补跑当天任务'});
