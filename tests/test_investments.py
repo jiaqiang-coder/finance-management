@@ -251,6 +251,30 @@ with tempfile.TemporaryDirectory() as tmp:
    assert abs(call('summary')[0][key]-original[key])<.01
   assert book()['cash']==before['cash'] and book()['positions']==before['positions']
   print('PASS archive and restore: asset, liability, investment, auth, stale forms, snapshots, ledger and restart')
+  # Screenshot reconciliation is atomic. Prices are shared, quantities are not.
+  before=book();first,second=before['positions'][:2]
+  def shotrow(p):
+   return dict(id=p['id'],symbol=p['symbol'],currency=p['currency'],quantity=p['quantity']+2,price=23.456,oldPrice=p['price'],oldDate=p['quoteDate'],oldQuantity=p['quantity'])
+  shotpath=f'investments/accounts/{ident}/screenshot'
+  one,two=shotrow(first),shotrow(second)
+  payload=dict(confirm=True,requestId=str(uuid.uuid4()),quoteDay=today,expectedVersion=before['version'],rows=[one,two])
+  call(shotpath,payload,auth=False,expected=401)
+  for change,status in [({'confirm':False},400),({'rows':[one,one]},400),({'rows':[one,{**two,'price':0}]},400),({'quoteDay':'2020-01-02'},400),({'rows':[{**one,'oldPrice':42}]},409),({'rows':[{**one,'id':9999}]},400),({'rows':[{**one,'quantity':-1}]},400),({'rows':[{**one,'quantity':None}]},400)]:
+   call(shotpath,{**payload,**change},expected=status)
+   assert book()['positions']==before['positions'] and book()['version']==before['version']
+  assert call(shotpath,payload)[0]['updated']==2
+  assert call(shotpath,payload)[0]['repeated']
+  call(shotpath,{**payload,'requestId':str(uuid.uuid4())},expected=409)
+  stop();start()
+  updated=book()
+  assert updated['cash']==before['cash'] and updated['realized']==before['realized']
+  for oldpos,newpos in zip(before['positions'],updated['positions']):
+   assert newpos['quantity']==oldpos['quantity']+2 and newpos['price']==23.456
+   assert abs(newpos['averageCost']-oldpos['averageCost'])<.000001
+  shared=next(b for b in call('investments')[0]['books'] if b['id']==other)
+  apple=next(p for p in shared['positions'] if p['symbol']=='AAPL')
+  assert apple['quantity']==2 and apple['price']==23.456
+  print('PASS screenshot updates, duplicate rejection, atomic rollback, stale quotes, cost, cash and shared prices')
  finally:
   if proc and proc.poll() is None:stop()
 print('PASS investments: auth, explicit account linkage, migration, FX rollback, weighted costs, cash, sell P&L, idempotency, validation, undo audit, quotes, failed-provider retention and restart persistence')
