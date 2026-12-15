@@ -481,12 +481,58 @@ async function start() {
 }
 
 
-function renderAllocation() {
- const groups={};
- for(const a of state.accounts.filter(a=>a.kind==='asset'&&Number(a.value_cny)>0))groups[a.category]=(groups[a.category]||0)+Number(a.value_cny);
- const entries=Object.entries(groups).sort((a,b)=>b[1]-a[1]),total=entries.reduce((n,[,v])=>n+v,0),e=document.getElementById('assetAllocation');
- if(!total){e.innerHTML='<div class="dashboard-empty"><strong>暂无资产</strong><span>添加资产账户后，在这里查看配置与占比。</span></div>';return;}
- e.innerHTML=`<div class="allocation-total"><span>总资产</span><strong>${money.format(total)}</strong></div><div class="allocation-head"><span>资产类别</span><span>当前金额</span><span>占比</span></div><div class="allocation-list">${entries.map(([k,v])=>`<div class="allocation-row"><span class="allocation-name">${escapeHtml(k)}</span><span class="allocation-amount">${money.format(v)}</span><span class="allocation-percent">${(v/total*100).toFixed(1)}%</span><div class="allocation-track" aria-hidden="true"><span style="width:${v/total*100}%"></span></div></div>`).join('')}</div>`;
+const distributionMoney=new Intl.NumberFormat('zh-CN',{style:'currency',currency:'CNY',minimumFractionDigits:2,maximumFractionDigits:2});
+function accountDistribution(accounts,kind){
+ const palette=kind==='asset'?['#18745f','#5697cf','#85c3a2','#786ab6','#dfab4a','#3e8394','#c57993','#53844c']:['#bc5b41','#e7a349','#94536e','#e28469','#8763a7','#99743b','#c16986','#bd8962'];
+ const rows=accounts.filter(a=>a.kind===kind&&!a.deleted_at).map(a=>({
+  name:a.name||a.category,category:a.category,amount:Math.round(Number(a.value_cny)*100)
+ })).filter(a=>Number.isFinite(a.amount)&&a.amount>=0).sort((a,b)=>b.amount-a.amount);
+ const total=rows.reduce((n,r)=>n+r.amount,0);
+ let offset=0;
+ rows.forEach((row,i)=>{
+  row.start=offset;row.share=total?row.amount/total*100:0;offset+=row.share;
+  row.percent=row.share>0&&row.share<.01?'<0.01%':row.share<100&&row.share>99.995?'>99.99%':row.share.toFixed(2)+'%';
+  row.color=row.amount?(palette[i]||`hsl(${(i*137.508+(kind==='asset'?158:12))%360} 48% 44%)`):'#c3ced2';
+ });
+ return {rows,total};
+}
+function renderAllocation(){
+ for(const [kind,id,title] of [['asset','assetAllocation','资产'],['liability','liabilityAllocation','负债']]){
+  const root=document.getElementById(id);
+  const {rows,total}=accountDistribution(state.accounts,kind);
+  const active=rows.filter(r=>r.amount>0),zero=rows.slice(active.length);
+  const amount=cents=>distributionMoney.format(cents/100);
+  const tableRow=(r,i)=>{
+   const tag=r.category&&r.category!==r.name?`<small>${escapeHtml(r.category)}</small>`:'';
+   return `<${r.amount?'button type="button" data-account-part="'+i+'" aria-pressed="false"':'div'} class="balance-row">
+    <span class="allocation-name"><i style="background:${r.color}"></i><span>${escapeHtml(r.name)}${tag}</span></span>
+    <span class="balance-number">${amount(r.amount)}</span><span class="balance-rate">${escapeHtml(r.percent)}</span>
+   </${r.amount?'button':'div'}>`;
+  };
+  const arcs=active.map((r,i)=>`<circle data-arc="${i}" cx="110" cy="110" r="93" pathLength="100" fill="none" stroke="${r.color}" stroke-width="23" stroke-dasharray="${r.share} 100" stroke-dashoffset="-${r.start}"><title>${escapeHtml(r.name)} · ${amount(r.amount)} · ${escapeHtml(r.percent)}</title></circle>`).join('');
+  const chart=`<div class="balance-plot"><svg viewBox="0 0 220 220" role="img" aria-label="${title}分布，合计 ${amount(total)}"><g transform="rotate(-90 110 110)">${arcs}</g></svg>
+   <div class="balance-center"><span>总${title}</span><strong>${amount(total)}</strong><small>${active.length} 个非零账户</small></div></div>`;
+  const empty=`<div class="dashboard-empty"><strong>暂无${title}</strong><span>${rows.length?'所有账户余额均为零':'尚未添加'+title+'账户'}</span></div>`;
+  root.innerHTML=(total?chart:empty)+(rows.length?`<div class="balance-columns"><span>账户 / 分类</span><span>金额（人民币）</span><span>占比</span></div>`:'')+
+   active.map(tableRow).join('')+(zero.length?`<details class="balance-zero"><summary>零余额账户（${zero.length}）</summary>${zero.map(tableRow).join('')}</details>`:'');
+  if(!total)continue;
+  const center=root.querySelector('.balance-center'),arcsList=root.querySelectorAll('[data-arc]'),buttons=root.querySelectorAll('[data-account-part]');
+  if(!center)return;
+  let pinned=-1;
+  function highlight(index){
+   const r=active[index];
+   center.children[0].textContent=r?r.name:'总'+title;
+   center.children[1].textContent=amount(r?r.amount:total);
+   center.children[2].textContent=r?r.percent:active.length+' 个非零账户';
+   arcsList.forEach((arc,i)=>{arc.style.opacity=r&&i!==index?'.32':'1';});
+   buttons.forEach((b,i)=>{b.classList.toggle('part-active',index===i);b.setAttribute('aria-pressed',String(pinned===i));});
+  }
+  for(const nodes of [buttons,arcsList])nodes.forEach((node,i)=>{
+   node.onmouseenter=node.onfocus=()=>highlight(i);
+   node.onmouseleave=node.onblur=()=>highlight(pinned);
+   node.onclick=()=>{pinned=pinned===i?-1:i;highlight(pinned);};
+  });
+ }
 }
 function renderAlerts() {
  const e=document.querySelector('#dashboardView .alert-list');

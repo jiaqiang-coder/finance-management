@@ -394,6 +394,35 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 #holdingMetrics strong{font-variant-numeric:tabular-nums}
 #holdingChart [role=button]{cursor:pointer}
 @media(max-width:760px){#investmentsView .tabs-row{flex-wrap:nowrap;overflow:auto;gap:16px;white-space:nowrap}#holdingMetrics{grid-template-columns:1fr 1fr}#holdingMetrics>div:first-child{grid-column:1/-1}}
+.balance-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:20px;align-items:start;margin-bottom:20px}
+.balance-grid>.card{min-width:0;container-type:inline-size}
+.balance-grid .section-head{margin-bottom:8px}
+.balance-plot{width:218px;height:218px;position:relative;margin:6px auto 22px}
+.balance-plot svg{display:block;width:100%}
+.balance-plot circle{cursor:pointer;transition:opacity .15s}
+.balance-center{position:absolute;inset:16%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;pointer-events:none}
+.balance-center span,.balance-center small{font-size:12px;color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.balance-center strong{font-size:17px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.45px;overflow-wrap:anywhere;max-width:100%}
+.balance-columns,.balance-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(125px,auto) 64px;gap:12px;align-items:center;text-align:right;width:100%;padding:13px 0;font-variant-numeric:tabular-nums}
+.balance-columns{color:var(--muted);font-size:12px;border-top:1px solid var(--line)}
+.balance-row{font:inherit;font-size:14px;font-variant-numeric:tabular-nums;color:var(--ink);border:0;border-top:1px solid var(--line);background:none}
+.balance-columns span:first-child,.balance-row .allocation-name{text-align:left}
+.balance-row .allocation-name{display:flex;align-items:center;gap:10px;font-weight:550;font-size:14px;overflow-wrap:anywhere;min-width:0}
+.balance-row i{width:10px;height:10px;border-radius:50%;flex:none}
+.balance-row small{display:block;font-size:12px;color:var(--muted);font-weight:400;margin-top:2px}
+.balance-number{font-weight:600;white-space:nowrap}
+.balance-rate{color:var(--muted);white-space:nowrap;font-size:13px}
+.balance-row.part-active{background:var(--green-soft)}
+.balance-zero{font-size:13px;color:var(--muted);border-top:1px solid var(--line)}
+.balance-zero summary{cursor:pointer;padding:14px 0 4px}
+.balance-zero .balance-row{color:var(--muted)}
+@container(max-width:375px){
+ .balance-columns,.balance-row{grid-template-columns:minmax(0,1fr) 66px;gap:4px 10px}
+ .balance-row .allocation-name{grid-column:1/-1}
+ .balance-row .allocation-name small{display:inline;margin-left:8px}
+ .balance-columns span:nth-child(2){display:none}
+ .balance-number{text-align:left;padding-left:20px}
+}
 </style></head>
 <body>
 <div class="app">
@@ -466,13 +495,20 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 <p id="trendReadout" class="trend-readout" aria-live="polite"></p>
 <div id="trendDetail" aria-live="polite"></div>
 </article>
-<div class="dashboard-bottom"><article class="card section-card">
-<div class="section-head"><div><h2>资产配置</h2><p>按当前折算市值</p></div><button class="link-btn" data-jump="accounts">查看账户</button></div>
-<div class="asset-allocation" id="assetAllocation">等待账户数据加载</div>
-</article><article class="card section-card">
+<div class="balance-grid">
+<article class="card section-card">
+<div class="section-head"><h2>资产分布</h2><button class="link-btn" data-jump="accounts">查看账户</button></div>
+<div id="assetAllocation">正在读取资产…</div>
+</article>
+<article class="card section-card">
+<div class="section-head"><h2>负债分布</h2><button class="link-btn" data-jump="accounts">查看账户</button></div>
+<div id="liabilityAllocation">正在读取负债…</div>
+</article>
+</div>
+<article class="card section-card">
 <div class="section-head"><div><h2>需要关注</h2><p>预算、账单与资产提醒</p></div><button class="link-btn" data-jump="budgets">全部提醒</button></div>
 <div class="alert-list">暂无提醒</div>
-</article></div>
+</article>
 </section>
 <section class="view" id="investmentsView">
 <div class="tabs-row" aria-label="投资页面"><button class="active" data-invest-tab="overview">投资总览</button><button data-invest-tab="holdings">我的持仓</button><button data-invest-tab="analysis">投资分析</button><button data-invest-tab="risk">收益与风险</button><button data-invest-tab="records">交易记录</button></div>
@@ -645,6 +681,6 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
  <div class="toolbar-right"><button type="button" class="btn" id="cashCancel">取消</button><button class="btn primary" id="cashSave">保存余额</button></div>
 </form>
 </dialog>
-<script src="/app/fm/app.js?v=account-restore-20261215"></script>
+<script src="/app/fm/app.js?v=balance-distribution-20261215"></script>
 </body>
 </html>
