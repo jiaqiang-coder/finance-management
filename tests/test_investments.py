@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as tmp:
  const fs=require('fs');global.fetch=async url=>{
  if(String(url).includes('ecb.europa.eu'))return {ok:true,text:async()=>`<Cube time='${new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})}'><Cube currency='USD' rate='1'/><Cube currency='HKD' rate='8'/><Cube currency='CNY' rate='7.1'/></Cube>`};
  const p=JSON.parse(fs.readFileSync('quotes.json','utf8'));if(p.fail)throw Error('offline');
- const u=new URL(url);if(u.pathname!=='/time_series'||u.searchParams.get('interval')!=='1day'||u.searchParams.get('adjust')!=='none')throw Error('unexpected quote request');return {ok:true,json:async()=>({meta:{symbol:u.searchParams.get('symbol'),exchange:u.searchParams.get('exchange'),currency:p.currency||'USD'},values:p.values||[{datetime:p.datetime,close:p.price}]})};};
+ const u=new URL(url);if(p.multi){const markets={'AAPL':['NASDAQ','USD'],'600519':['SSE','CNY'],'000001':['SZSE','CNY'],'00700':['HKEX','HKD'],'IBM':['NYSE','USD']};const m=markets[u.searchParams.get('symbol')];if(!m||u.searchParams.get('exchange')!==m[0]||u.searchParams.get('end_date')!==p.target+' 23:59:59'||u.searchParams.get('adjust')!=='none')throw Error('wrong code, exchange or target');return {ok:true,json:async()=>({meta:{symbol:u.searchParams.get('symbol'),exchange:m[0],currency:m[1]},values:[{datetime:p.today,close:'999'},{datetime:p.target,close:'17'}]})};}if(u.pathname!=='/time_series'||u.searchParams.get('interval')!=='1day'||u.searchParams.get('adjust')!=='none')throw Error('unexpected quote request');return {ok:true,json:async()=>({meta:{symbol:u.searchParams.get('symbol'),exchange:u.searchParams.get('exchange'),currency:p.currency||'USD'},values:p.values||[{datetime:p.datetime,close:p.price}]})};};
  """)
  with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
  env={**os.environ,'PORT':str(port),'APP_PASSWORD':secrets.token_urlsafe(24),'HENGZI_MARKET_API_KEY':'test-key-never-returned'}
@@ -142,6 +142,32 @@ with tempfile.TemporaryDirectory() as tmp:
   assert book()['cash']==before['cash']
   call('investments/events/'+str(zero_id)+'/void',{})
   assert book()['positions'][0]['quantity']==10
+  # Resolve each code together with its exchange across CN/US/HK, rejecting today's bar.
+  for market,exchange,symbol in [('CN','SSE','600519'),('CN','SZSE','000001'),('HK','HKEX','00700'),('US','NYSE','IBM')]:
+   call(f'investments/accounts/{other}/events',event('opening',market=market,exchange=exchange,symbol=symbol,name='测试证券',quantity=1,price=10),expected=201)
+  stop();quotes(multi=True,today=today,target=previous);start()
+  result=call('investments/quotes/refresh',{})[0];assert result['updated']==5 and result['failed']==0,result
+  for b in call('investments')[0]['books']:
+   for p in b['positions']:
+    assert p['price']==17 and p['quoteDate']==previous,p
+  # Without a private key the public daily-bar adapter updates the same persisted quotes.
+  stop();env['HENGZI_MARKET_API_KEY']=''
+  with (app/'fetch-test.cjs').open('a') as f:f.write('''
+ const originalFetch=global.fetch;global.fetch=async url=>{
+ if(!String(url).includes('query1.finance.yahoo.com'))return originalFetch(url);
+ const symbols={'AAPL':['NMS','USD'],'600519.SS':['SHH','CNY'],'000001.SZ':['SHZ','CNY'],'0700.HK':['HKG','HKD'],'IBM':['NYQ','USD']},u=new URL(url),symbol=decodeURIComponent(u.pathname.split('/').pop()),m=symbols[symbol];
+ if(!m||u.searchParams.get('includePrePost')!=='false'||u.searchParams.get('interval')!=='1d')throw Error('wrong public quote request');
+ const p=JSON.parse(fs.readFileSync('quotes.json','utf8'));if(p.fail)throw Error('offline');
+ return {ok:true,json:async()=>({chart:{error:null,result:[{meta:{symbol,currency:m[1],exchangeName:m[0]},timestamp:[Date.parse(p.target+'T14:30:00Z')/1000,Date.parse(p.today+'T14:30:00Z')/1000],indicators:{quote:[{close:[19,999]}],adjclose:[{adjclose:[1,1]}]}}]}})};};
+ ''')
+  quotes(target=previous,today=today);start()
+  result=call('investments/quotes/refresh',{})[0];assert result['updated']==5,result
+  for b in call('investments')[0]['books']:
+   for p in b['positions']:assert p['price']==19 and p['quoteDate']==previous and 'Yahoo' in p['quoteSource'],p
+  stop();quotes(fail=True);start()
+  result=call('investments/quotes/refresh',{})[0];assert result['updated']==0 and result['failed']==5 and '尚未更新' in result['message'],result
+  for b in call('investments')[0]['books']:
+   for p in b['positions']:assert p['price']==19 and p['quoteDate']==previous,p
   # Base account and preexisting values survive additive migration and restart.
   assert any(a['id']==old and a['value_cny']==100 for a in call('accounts')[0]['accounts'])
  finally:
