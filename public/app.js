@@ -470,24 +470,25 @@ function bindDigest(){
   sender=c.sender;
   el('From').value=sender;
   el('To').value=c.recipient;
+  el('Time').value=c.sendTime;
   el('On').checked=c.enabled;
   el('Secret').value='';
   el('Secret').placeholder=c.hasSecret?'已加密保存，留空保留原授权码':'请勿填写邮箱登录密码';
   el('Test').disabled=!c.hasSecret;
   const statuses={sent:'已提交邮件服务器',missing:'无昨日快照',failed:'发送失败',unknown:'投递状态未知，请核对邮箱',sending:'发送中'};
-  el('State').textContent=[c.enabled?'每日 09:00':'未开启',c.last?c.last.day+' 日报'+statuses[c.last.status]:''].filter(Boolean).join(' · ');
+  el('State').textContent=[c.enabled?'每日 '+c.sendTime:'未开启',c.last?c.last.day+' 日报'+statuses[c.last.status]:''].filter(Boolean).join(' · ');
   hint(c.unreadable?'原设置无法解密，请重新填写。':c.enabled?'当前收件邮箱为 '+c.recipient+'，更改后请保存。':'建议先保存并发送测试邮件，确认收到后再开启。测试邮件不含资产数据。');
   fields.disabled=false;
  }
  form.oninput=()=>{
   el('Test').disabled=true;
-  hint(sender&&sender!==el('From').value.trim()?'更换发件邮箱需要重新填写授权码。':'请保存更改，发送时以最新保存的收件邮箱为准。');
+  hint(sender&&sender!==el('From').value.trim()?'更换发件邮箱需要重新填写授权码。':'请保存更改，发送时以最新保存的邮箱和时间为准。');
  };
  async function submit(test){
   fields.disabled=true;
   hint(test?'正在发送测试邮件…':'正在保存…');
   try{
-   const body=test?{revision}:{revision,sender:el('From').value,recipient:el('To').value,secret:el('Secret').value,enabled:el('On').checked};
+   const body=test?{revision}:{revision,sender:el('From').value,recipient:el('To').value,secret:el('Secret').value,sendTime:el('Time').value,enabled:el('On').checked};
    const data=await api(path+(test?'/test':''),{method:'POST',body:JSON.stringify(body)});
    if(test)hint('测试邮件已提交，请检查 '+el('To').value+' 的收件箱和垃圾邮件。');
    else{render(data);hint(data.enabled?'已保存，下次发送至 '+data.recipient:'已保存，自动发送已关闭。');}

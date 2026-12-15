@@ -1288,9 +1288,11 @@ function readDigest(){
   return JSON.parse(Buffer.concat([dec.update(data.subarray(28)),dec.final()]));
  }catch{return {unreadable:true};}
 }
+const defaultDigestTime='09:00';
+const digestDue=(day,time=defaultDigestTime)=>Date.parse(day+'T'+time+':00+08:00');
 function digestStatus(){
  const c=readDigest();
- return {sender:c.sender||'',recipient:c.recipient||'',enabled:!!c.enabled,hasSecret:!!c.secret,
+ return {sendTime:c.sendTime||defaultDigestTime,sender:c.sender||'',recipient:c.recipient||'',enabled:!!c.enabled,hasSecret:!!c.secret,
   unreadable:!!c.unreadable,revision:c.revision||'',last:db.prepare('SELECT * FROM digest_jobs ORDER BY day DESC LIMIT 1').get()};
 }
 function saveDigest(input,now=Date.now()){
@@ -1305,8 +1307,11 @@ function saveDigest(input,now=Date.now()){
  if(!secret||!/^[!-~]{1,256}$/.test(secret))return '请填写发件邮箱的 SMTP 授权码，去掉空格';
  const enabled=input.enabled===true;
  const today=shanghaiDay(now);
- const start=old.enabled?old.start:changeDay(today,now>=dayStart(today)+9*3600000?1:0);
- const data={sender,host,recipient,secret,enabled,start,revision:crypto.randomUUID()};
+ const previous=old.sendTime||defaultDigestTime;
+ const sendTime=input.sendTime===undefined?previous:input.sendTime;
+ if(typeof sendTime!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(sendTime))return '发送时间应为 00:00 至 23:59';
+ const start=old.enabled&&sendTime===previous?old.start:changeDay(today,now>=digestDue(today,sendTime)?1:0);
+ const data={sender,host,recipient,secret,enabled,sendTime,start,revision:crypto.randomUUID()};
  const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',digestKey,iv);
  const body=Buffer.concat([cipher.update(JSON.stringify(data)),cipher.final()]);
  db.prepare('INSERT OR REPLACE INTO digest_settings VALUES(1,?)').run(Buffer.concat([iv,cipher.getAuthTag(),body]).toString('base64'));
@@ -1394,9 +1399,8 @@ async function sendDigest(c,subject,html){
 }
 async function dailyDigest(now=Date.now()){
  const today=shanghaiDay(now),day=changeDay(today,-1);
- if(now<dayStart(today)+9*3600000)return;
  const c=readDigest();
- if(!c.enabled||today<c.start)return;
+ if(!c.enabled||today<c.start||now<digestDue(today,c.sendTime))return;
  const won=db.prepare(`INSERT INTO digest_jobs VALUES(?,'sending',1,?)
  ON CONFLICT(day) DO UPDATE SET status='sending',attempts=attempts+1,at=excluded.at
  WHERE status='failed' AND attempts<3 AND at<=excluded.at-900000`).run(day,now);

@@ -27,15 +27,17 @@ function load(){
 load();
 const at=s=>Date.parse('2026-12-'+s+'+08:00');
 const settings={revision:'',sender:'sender@qq.com',recipient:'a@example.com',secret:'private-test',enabled:true};
-const save=(patch={})=>ctx.saveDigest({...settings,revision:ctx.digestStatus().revision,...patch},at('12T07:00'));
+const save=(patch={},now=at('12T07:00'))=>ctx.saveDigest({...settings,revision:ctx.digestStatus().revision,...patch},now);
 const account=(id,value_cny)=>({id,kind:'asset',category:'存款',name:'账户<'+id+'>',value_cny});
-for(const [d,a,b] of [[10,60,40],[11,80,40],[12,90,50],[13,100,80]]){
+for(const [d,a,b] of [[10,60,40],[11,80,40],[12,90,50],[13,100,80],[14,100,90]]){
  db.prepare('INSERT INTO daily_snapshots VALUES(?,?)').run('2026-12-'+d,JSON.stringify({items:[account(1,a),account(2,b),{kind:'liability',name:'负债',value_cny:30}],totals:{CNY:{assets:a+b}}}));
 }
 (async()=>{
  await ctx.dailyDigest(at('12T09:00'));assert.equal(sent.length,0);
  assert(save({recipient:'a@example.com\r\nBcc:bad@example.com'}));
  assert.equal(save(),undefined);
+ assert.equal(ctx.digestStatus().sendTime,'09:00');
+ for(const sendTime of ['24:00','00:60','9:00','',null,123])assert(save({sendTime}));
  assert(!JSON.stringify(ctx.digestStatus()).includes(settings.secret));
  assert(!db.prepare('SELECT payload FROM digest_settings').get().payload.includes(settings.secret));
  assert(save({sender:'other@qq.com',secret:''}));
@@ -53,6 +55,17 @@ for(const [d,a,b] of [[10,60,40],[11,80,40],[12,90,50],[13,100,80]]){
  assert.match(sent[1][5],/b@example.com/);assert.doesNotMatch(sent[1][7],/a@example.com/);
  assert.equal(save({enabled:false}),undefined);
  await ctx.dailyDigest(at('14T09:00'));assert.equal(sent.length,2);
+ const schedule=(time,when)=>assert.equal(save({sendTime:time,secret:''},at(when)),undefined);
+ schedule('06:00','14T09:01');
+ await ctx.dailyDigest(at('14T09:02'));assert.equal(sent.length,2);
+ schedule('13:37','14T09:03');
+ assert.equal(ctx.digestStatus().sendTime,'13:37');
+ await ctx.dailyDigest(at('14T13:36:59'));assert.equal(sent.length,2);
+ await ctx.dailyDigest(at('14T13:37'));assert.equal(sent.length,3);
+ schedule('23:59','14T14:00');
+ await ctx.dailyDigest(at('14T23:59'));assert.equal(sent.length,3);
+ schedule('00:00','14T23:59');
+ await ctx.dailyDigest(at('15T00:00'));assert.equal(sent.length,4);
  assert.match(ctx.assetDigest('2026-12-10'),/暂无对比/);
  console.log('PASS digest: encrypted settings, 09:00 Shanghai, recipient changes, daily comparisons, duplicate prevention, retry and disable');
 })().catch(e=>{console.error(e);process.exitCode=1});
