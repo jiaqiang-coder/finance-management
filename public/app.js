@@ -63,8 +63,7 @@ function switchView(name) {
   if (name === 'accounts') loadAccounts();
   if (name === 'transactions') loadTransactions();
   if (name === 'budgets') loadBudgets();
-  if(name==='reports')loadAssetAnalysis();
-  if (name === 'reports') loadReport(document.querySelector('[data-period].active')?.dataset.period || 'month');
+  if(name==='reports')openReport(document.querySelector('[data-report-tab].active')?.dataset.reportTab||'assets');
 }
 
 function openModal(id) {
@@ -471,7 +470,7 @@ async function start() {
   bindTrend();
   bindInvestments();
   bindAssistant();
-  document.querySelectorAll('[data-report-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-report-tab]').forEach(n=>n.classList.toggle('active',n===b));document.getElementById('assetAnalysisPanel').hidden=b.dataset.reportTab!=='assets';document.getElementById('cashAnalysisPanel').hidden=b.dataset.reportTab!=='cash';if(b.dataset.reportTab==='assets')loadAssetAnalysis();else loadReport(activeReportPeriod());});
+  document.querySelectorAll('[data-report-tab]').forEach(b=>b.onclick=()=>openReport(b.dataset.reportTab));
   document.getElementById('accountKindFilter').addEventListener('change',applyAccountFilters);
   document.getElementById('accountSearch').addEventListener('input',applyAccountFilters);
   window.addEventListener('resize',()=>{if(document.getElementById('dashboardView').classList.contains('active'))renderTrend();});
@@ -653,9 +652,51 @@ function holdingSeries(books,calendar,history,days){
   return {day,value:amounts.every(Number.isFinite)?Math.round(amounts.reduce((a,b)=>a+b,0)*100)/100:null};
  }).filter(p=>series.some(m=>m.keys().next().value<=p.day));
 }
-function renderHoldingTrend(){
- if(!investmentData||document.querySelector('[data-invest-panel="analysis"]')?.hidden!==false)return;
- const points=holdingSeries(investmentBooks(),investmentData.calendar||[],investmentData.history||[],Number(el('investmentDays').value)||30);
+function openReport(tab){
+ document.querySelectorAll('[data-report-tab]').forEach(b=>b.classList.toggle('active',b.dataset.reportTab===tab));
+ for(const name of ['assets','cash','investment'])el(name==='assets'?'assetAnalysisPanel':name+'AnalysisPanel').hidden=name!==tab;
+ if(tab==='investment')return loadPortfolioReport();
+ if(tab==='assets')return loadAssetAnalysis();
+ return loadReport(activeReportPeriod()).catch(e=>showToast(e.message));
+}
+let portfolioData=null,portfolioRequest=0;
+async function loadPortfolioReport(){
+ const request=++portfolioRequest,select=el('reportInvestmentAccount'),status=el('portfolioReportStatus');
+ status.textContent='正在读取投资账户…';select.disabled=true;el('portfolioReportContent').hidden=true;
+ try{
+  const data=await api('/app/fm/api/investments');
+  if(request!==portfolioRequest)return;
+  portfolioData=data;
+  const prior=select.value;
+  select.innerHTML='<option value="">全部账户</option>'+data.books.map(b=>`<option value="${b.id}">${escapeHtml(b.name)}</option>`).join('');
+  select.value=data.books.some(b=>String(b.id)===prior)?prior:'';
+  if(!data.books.length){status.textContent='暂无投资账户，请先在金融投资中添加账户。';return;}
+  select.disabled=false;el('portfolioReportContent').hidden=false;
+  renderPortfolioReport();
+ }catch(e){if(request===portfolioRequest){portfolioData=null;status.textContent='投资分析加载失败：'+e.message;}}
+}
+function portfolioExposure(books){
+ const positions=new Map();
+ for(const b of books)for(const p of b.positions){
+  if(!(p.quantity>0))continue;
+  const item=positions.get(p.id)||{name:p.name,amount:0};
+  item.amount+=p.marketValueCny||0;positions.set(p.id,item);
+ }
+ const total=books.every(b=>b.complete)?books.reduce((n,b)=>n+b.netValueCny,0):0;
+ return [...positions.values()].sort((a,b)=>b.amount-a.amount).map(p=>({...p,percentage:total>0?p.amount/total*100:null}));
+}
+function renderPortfolioReport(){
+ if(!portfolioData||el('investmentAnalysisPanel').hidden||el('portfolioReportContent').hidden)return;
+ const id=Number(el('reportInvestmentAccount').value);
+ const books=portfolioData.books.filter(b=>!id||b.id===id);
+ const complete=books.every(b=>b.complete);
+ el('portfolioReportStatus').textContent=!complete?'部分报价或汇率缺失，暂不显示合计收益和持仓比例。':books.some(b=>b.fx.stale&&(b.positions.some(p=>p.currency!=='CNY')||b.cash.USD||b.cash.HKD))?'汇率可能已过期，折算金额仅供参考。':'';
+ el('reportProfits').innerHTML=[['当前持仓浮盈亏','unrealizedCny'],['累计已实现盈亏','realizedCny']].map(([label,key])=>{
+  const value=complete?books.reduce((sum,b)=>sum+b[key],0):null;
+  return `<div><span>${label}</span><strong class="${changeClass(value)}">${value===null?'—':trendFormat(value,'CNY')}</strong></div>`;
+ }).join('');
+ el('investmentRisk').innerHTML=portfolioExposure(books).map(({name,percentage})=>`<div class="investment-bar-row"><span>${escapeHtml(name)}</span><div class="investment-bar"><span style="width:${Math.min(100,percentage||0)}%"></span></div><span class="num">${percentage===null?'—':percentage.toFixed(1)+'%'}</span></div>`).join('')||'<p class="empty-state">暂无持仓数据</p>';
+ const points=holdingSeries(books,portfolioData.calendar||[],portfolioData.history||[],Number(el('investmentDays').value)||30);
  const values=points.map(p=>p.value),latest=values.at(-1),chart=el('holdingChart'),readout=el('holdingReadout');
  const delta=v=>Number.isFinite(latest)&&Number.isFinite(v)&&points.length>1?latest-v:null;
  const format=v=>trendFormat(v,'CNY');
@@ -706,7 +747,7 @@ function renderCashflowChart(report){
 let investmentData=null,investmentRequest=0,investmentRequestId=null,investmentBusy=false;
 const investmentTypes={cash_adjustment:'现金余额修正',adjustment:'持仓修正',opening:'期初持仓',buy:'买入',sell:'卖出',cash_opening:'期初现金',deposit:'入金',withdraw:'出金'};
 function investmentBooks(){const id=Number(el('investmentAccount').value);return (investmentData?.books||[]).filter(b=>!id||b.id===id);}
-function investmentTab(name){document.querySelectorAll('[data-invest-tab]').forEach(b=>b.classList.toggle('active',b.dataset.investTab===name));document.querySelectorAll('[data-invest-panel]').forEach(p=>p.hidden=p.dataset.investPanel!==name);if(name==='analysis')renderHoldingTrend();}
+function investmentTab(name){document.querySelectorAll('[data-invest-tab]').forEach(b=>b.classList.toggle('active',b.dataset.investTab===name));document.querySelectorAll('[data-invest-panel]').forEach(p=>p.hidden=p.dataset.investPanel!==name);}
 async function loadInvestments(){
  const request=++investmentRequest;try{
   const result=await api('/app/fm/api/investments');if(request!==investmentRequest)return;
@@ -724,7 +765,7 @@ function renderInvestments(){
  el('investmentDelete').onclick=()=>chosen&&changeAccountStatus({id:chosen.id,name:chosen.name,kind:'asset',investment_linked:true,bookVersion:chosen.version,deleted_at:null,value_cny:chosen.accountValue});
  const status=[books.length?`已读取 ${books.length} 个账户；数据保存在服务器。`:'先新建投资账户，或关联现有股票资产，避免重复统计。',investmentData.providerConfigured?`每日北京时间 08:00 后更新前一天及之前最近交易日收盘价，休市沿用最近收盘价；来源：${investmentData.quoteProvider||'行情服务'}。`:'尚未更新：未配置自动行情；保留原报价，录入价格只作参考。',...books.filter(b=>!b.complete).map(b=>b.name+' 缺少 '+b.missing.join('、')+'；保留资产总览上次估值。'),...(books.some(b=>b.fx.stale)?['汇率未同步或已过期，请检查汇率管理。']:[]),investmentData.latestJob?.message||''];el('investmentStatus').textContent=status.filter(Boolean).join('\n');
  for(const [id,key] of [['investmentNet','netValueCny'],['investmentUnrealized','unrealizedCny'],['investmentRealized','realizedCny']]){const n=complete?sum(key):null;el(id).textContent=n===null?'—':id==='investmentNet'?money.format(n):changeText(n);el(id).className=id==='investmentNet'?'':changeClass(n);}
- const total=complete?sum('netValueCny'):0,allocation=held.slice().sort((a,b)=>(b.marketValueCny||0)-(a.marketValueCny||0)).map(p=>{const percentage=total>0&&p.marketValueCny!==null?p.marketValueCny/total*100:null;return `<div class="investment-bar-row"><span>${escapeHtml(p.name)}</span><div class="investment-bar"><span style="width:${Math.min(100,percentage||0)}%"></span></div><span class="num">${percentage===null?'—':percentage.toFixed(1)+'%'}</span></div>`;}).join('');renderInvestmentPie(books);renderHoldingTrend();el('investmentRisk').innerHTML=allocation||'<p class="empty-state">暂无持仓数据</p>';
+ renderInvestmentPie(books);
  el('investmentCash').innerHTML=books.map(b=>`<h3>${escapeHtml(b.name)}</h3>${Object.entries(b.cash).map(([c,v])=>`<div class="investment-cash-row"><span>${c}</span><span class="num">${txMoney(v,c)}</span><button class="link-btn" data-cash-edit="${c}" data-book="${b.id}" aria-label="编辑${escapeHtml(b.name)} ${c} 现金余额">编辑</button></div>`).join('')}`).join('')||'<p class="empty-state">尚未建立账户</p>';
  el('investmentCash').querySelectorAll('[data-cash-edit]').forEach(button=>{
   button.onclick=()=>editCashBalance(books.find(b=>b.id===Number(button.dataset.book)),button.dataset.cashEdit);
@@ -746,7 +787,7 @@ function openInvestmentEvent(type,p){
  el('investmentEventPanel').hidden=false;el('investmentCreatePanel').hidden=true;el('investmentEventType').value=type;el('investmentEventDay').value=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});el('investmentEventDay').max=el('investmentEventDay').value;el('investmentEventError').textContent='';
  el('investmentSymbol').value=p?.symbol||'';el('investmentSecurityName').value=p?.name||'';el('investmentQuantity').value='';el('investmentPrice').value=p?.price??'';el('investmentFee').value='0';if(p)el('investmentMarket').value=p.market+':'+p.exchange;investmentEventFields();
 }
-async function refreshInvestments(){await loadInvestments();await Promise.all([loadAccounts(),loadSummary(),loadTrend()]);if(el('reportsView').classList.contains('active'))await loadAssetAnalysis();}
+async function refreshInvestments(){await loadInvestments();await Promise.all([loadAccounts(),loadSummary(),loadTrend()]);if(el('reportsView').classList.contains('active'))await openReport(document.querySelector('[data-report-tab].active').dataset.reportTab);}
 async function saveInvestmentEvent(event){
  event.preventDefault();if(investmentBusy)return;const accountId=Number(el('investmentAccount').value),error=el('investmentEventError');error.textContent='';if(!accountId){error.textContent='请先选择投资账户';return;}
  const type=el('investmentEventType').value,[market,exchange]=el('investmentMarket').value.split(':'),isCash=['cash_opening','deposit','withdraw'].includes(type),body={type,day:el('investmentEventDay').value,requestId:investmentRequestId||crypto.randomUUID()};
@@ -788,8 +829,8 @@ function editCashBalance(book,currency){
  dialog.showModal();input.select();
 }
 function bindInvestments(){
- el('investmentDays').onchange=renderHoldingTrend;
- window.addEventListener('resize',()=>{if(document.querySelector('[data-invest-panel="analysis"]')?.hidden===false)renderHoldingTrend();});
+ el('investmentDays').onchange=el('reportInvestmentAccount').onchange=renderPortfolioReport;
+ window.addEventListener('resize',()=>{if(el('reportsView').classList.contains('active'))renderPortfolioReport();});
  document.querySelectorAll('[data-invest-tab]').forEach(b=>b.onclick=()=>investmentTab(b.dataset.investTab));el('investmentAccount').onchange=()=>{el('investmentEventPanel').hidden=true;for(const id of ['investmentQuotePanel','investmentEditPanel']){const panel=el(id);if(panel)panel.remove();}renderInvestments();};
  el('investmentCreate').onclick=()=>{el('investmentCreatePanel').hidden=false;el('investmentEventPanel').hidden=true;el('investmentExisting').innerHTML='<option value="">创建新账户</option>'+state.accounts.filter(a=>a.kind==='asset'&&!a.investment_linked).map(a=>`<option value="${a.id}">${escapeHtml(a.name)} · ${money.format(a.value_cny)}</option>`).join('');el('investmentReplace').checked=false;el('investmentCreateError').textContent='';};
  el('investmentCreateClose').onclick=()=>el('investmentCreatePanel').hidden=true;el('investmentEventClose').onclick=()=>el('investmentEventPanel').hidden=true;el('investmentOpening').onclick=()=>openInvestmentEvent('opening');el('investmentTrade').onclick=()=>openInvestmentEvent('buy');el('investmentEventType').onchange=investmentEventFields;el('investmentEventForm').onsubmit=saveInvestmentEvent;
@@ -804,7 +845,7 @@ function bindInvestments(){
    const r=await api('/app/fm/api/investments/quotes/refresh',{method:'POST'});
    await loadInvestments();
    showToast(r.message);
-   await Promise.allSettled([loadAccounts(),loadSummary(),loadTrend(),...(el('reportsView').classList.contains('active')?[loadAssetAnalysis()]:[])]);
+   await Promise.allSettled([loadAccounts(),loadSummary(),loadTrend(),...(el('reportsView').classList.contains('active')?[openReport(document.querySelector('[data-report-tab].active').dataset.reportTab)]:[])]);
   }catch(e){el('investmentStatus').textContent='行情尚未更新：'+e.message;showToast(e.message);}
   finally{investmentBusy=false;button.disabled=false;button.textContent='刷新行情';}
  };

@@ -159,3 +159,13 @@ const series=vm.runInContext(`holdingSeries([{id:1},{id:2}],['01','02','03','04'
 assert.deepEqual(Array.from(series,p=>p.value),[100,209,null,90]);
 assert.match(vm.runInContext("investmentQuoteText({price:1.123,currency:'CNY',market:'CN',symbol:'563360'})",context),/1\.123/);
 console.log('PASS daily holding chart: account aggregation, gaps, zero balances and ETF precision');
+
+const exposure=vm.runInContext(`portfolioExposure([
+ {complete:true,netValueCny:300,positions:[{id:1,name:'甲',quantity:2,marketValueCny:200}]},
+ {complete:true,netValueCny:200,positions:[{id:1,name:'甲',quantity:1,marketValueCny:100},{id:2,name:'乙',quantity:0,marketValueCny:0}]}
+])`,context);
+assert.equal(exposure.length,1);assert.equal(exposure[0].percentage,60);
+const markup=fs.readFileSync('public/index.html','utf8');
+assert(!/data-invest-tab="(analysis|risk)"/.test(markup));
+assert.match(markup,/id="reportsView"[\s\S]*data-report-tab="investment"[\s\S]*id="holdingChart"[\s\S]*id="reportProfits"[\s\S]*id="investmentRisk"/);
+console.log('PASS investment report navigation and cross-account concentration');
