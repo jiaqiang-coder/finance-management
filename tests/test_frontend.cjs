@@ -8,7 +8,7 @@ vm.runInContext(`state.accounts=[];state.budgets=[];renderAllocation();renderBud
 assert.match(get('assetAllocation').innerHTML,/暂无资产/);assert.match(get('#dashboardView .alert-list').innerHTML,/暂无预算预警/);
 assert.equal(many('#budgetsView .metric-value')[0].textContent,'¥0');assert.equal(many('#budgetsView .metric-value')[3].textContent,'—');
 vm.runInContext(`state.accounts=[{kind:'asset',category:'银行存款',value_cny:2500}];renderAllocation();state.budgets=[{category:'日常',monthly_limit:100,spent:95,warning_threshold:.9}];renderBudgets();`,context);
-assert.match(get('assetAllocation').innerHTML,/2,500/);assert.match(get('assetAllocation').innerHTML,/100.0%/);assert.match(get('#dashboardView .alert-list').innerHTML,/95%/);
+assert.match(get('assetAllocation').innerHTML,/2,500/);assert.match(get('assetAllocation').innerHTML,/100\.00%/);assert.match(get('#dashboardView .alert-list').innerHTML,/95%/);
 console.log('PASS UI: empty asset allocation and budgets; genuine asset amount/proportion; genuine budget alert; no fixed forecast');
 (async()=>{
 context.__calls=[];
@@ -121,10 +121,19 @@ const grouped=vm.runInContext(`investmentPieData([{complete:true,cashValueCny:10
 assert.equal(grouped.total,90);assert.equal(grouped.items.find(p=>p.key==='other').value,20);
 vm.runInContext("state.accounts=[{kind:'asset',category:'很长的股票资产分类',value_cny:100},{kind:'asset',category:'零余额分类',value_cny:0}];renderAllocation()",context);
 assert.match(get('assetAllocation').innerHTML,/allocation-name.*很长的股票资产分类/);
-assert.doesNotMatch(get('assetAllocation').innerHTML,/零余额分类|legend-row/);
+assert.match(get('assetAllocation').innerHTML,/balance-zero.*零余额分类/s);
+vm.runInContext(`state.accounts=[{kind:'asset',category:'银行',name:'甲<卡>',value_cny:100.01},{kind:'asset',category:'银行',name:'乙',value_cny:300.03},{kind:'liability',name:'房贷',value_cny:90},{kind:'liability',name:'短贷',value_cny:10},{kind:'liability',name:'旧贷',value_cny:99,deleted_at:'昨天'}];renderAllocation()`,context);
+const assetsHtml=get('assetAllocation').innerHTML,debtsHtml=get('liabilityAllocation').innerHTML;
+assert.match(assetsHtml,/400\.04/);assert.match(assetsHtml,/乙.*75\.00%.*甲&lt;卡&gt;.*25\.00%/s);
+assert.match(debtsHtml,/房贷.*90\.00%.*短贷.*10\.00%/s);
+assert.doesNotMatch(debtsHtml,/旧贷|银行/);assert.doesNotMatch(assetsHtml,/短贷|房贷/);
+assert.equal((assetsHtml.match(/data-arc=/g)||[]).length,2);
+vm.runInContext(`state.accounts=[{name:'清偿',kind:'liability',value_cny:0}];renderAllocation()`,context);
+assert.match(get('liabilityAllocation').innerHTML,/暂无负债/);
+assert.doesNotMatch(get('liabilityAllocation').innerHTML,/NaN|Infinity|data-arc=/);
 vm.runInContext("state.budgets=[{category:'超支分类',monthly_limit:100,spent:125,warning_threshold:.9}];renderAlerts()",context);
 assert.match(get('#dashboardView .alert-list').innerHTML,/125% 已使用/);assert.match(get('#dashboardView .alert-list').innerHTML,/超支 ¥25/);assert.match(get('#dashboardView .alert-list').innerHTML,/aria-valuenow="100"/);
-console.log('PASS dashboard: zero rows omitted, independent row layout, overspend status and bounded progress; pie grouping preserves totals');
+console.log('PASS dashboard: zero rows folded, independent row layout, overspend status and bounded progress; pie grouping preserves totals');
 // Direct labels stay visible without selecting a segment, including tiny slices.
 vm.runInContext(`renderInvestmentPie([{complete:true,cashValueCny:9999,positions:[{id:1,name:'超长名称测试股票基金',symbol:'TEST',quantity:1,marketValueCny:1}]}])`,context);
 assert.match(get('investmentAllocation').innerHTML,/pie-direct-name/);
