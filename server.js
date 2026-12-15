@@ -1292,7 +1292,7 @@ const defaultDigestTime='09:00';
 const digestDue=(day,time=defaultDigestTime)=>Date.parse(day+'T'+time+':00+08:00');
 function digestStatus(){
  const c=readDigest();
- return {sendTime:c.sendTime||defaultDigestTime,sender:c.sender||'',recipient:c.recipient||'',enabled:!!c.enabled,hasSecret:!!c.secret,
+ return {provider:c.provider||(c.secret?'smtp':'resend'),sendTime:c.sendTime||defaultDigestTime,sender:c.sender||'',recipient:c.recipient||'',enabled:!!c.enabled,hasSecret:!!c.secret,
   unreadable:!!c.unreadable,revision:c.revision||'',last:db.prepare('SELECT * FROM digest_jobs ORDER BY day DESC LIMIT 1').get()};
 }
 function saveDigest(input,now=Date.now()){
@@ -1301,17 +1301,23 @@ function saveDigest(input,now=Date.now()){
  const sender=String(input.sender||'').trim(),recipient=String(input.recipient||'').trim();
  const valid=s=>s.length<=254&&/^[a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*@(?:[a-z0-9-]+\.)+[a-z]{2,63}$/i.test(s);
  if(!valid(sender)||!valid(recipient))return '请输入有效的发件邮箱和单个收件邮箱';
- const host=smtpHosts.get(sender.split('@')[1].toLowerCase());
- if(!host)return '发件邮箱支持 QQ、163、126 和 Gmail';
- const secret=String(input.secret||'').trim()||(sender===old.sender?old.secret:'');
- if(!secret||!/^[!-~]{1,256}$/.test(secret))return '请填写发件邮箱的 SMTP 授权码，去掉空格';
+ const previousProvider=old.provider||'smtp';
+ const provider=input.provider??previousProvider;
+ if(!['smtp','resend'].includes(provider))return '请选择发信服务';
+ const host=provider==='smtp'?smtpHosts.get(sender.split('@')[1].toLowerCase()):null;
+ if(provider==='smtp'&&!host)return '发件邮箱支持 QQ、163、126 和 Gmail';
+ const secret=String(input.secret||'').trim()||(provider===previousProvider&&sender===old.sender?old.secret:'');
  const enabled=input.enabled===true;
+ if(provider==='resend'){
+  if(!/^re_[A-Za-z0-9_-]{8,256}$/.test(secret||''))return '请填写有效的 Resend API Key';
+  if(enabled&&sender.toLowerCase().endsWith('@resend.dev'))return '正式日报请使用已验证域名的发件地址';
+ }else if(!secret||!/^[!-~]{1,256}$/.test(secret))return '请填写发件邮箱的 SMTP 授权码，去掉空格';
  const today=shanghaiDay(now);
  const previous=old.sendTime||defaultDigestTime;
  const sendTime=input.sendTime===undefined?previous:input.sendTime;
  if(typeof sendTime!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(sendTime))return '发送时间应为 00:00 至 23:59';
  const start=old.enabled&&sendTime===previous?old.start:changeDay(today,now>=digestDue(today,sendTime)?1:0);
- const data={sender,host,recipient,secret,enabled,sendTime,start,revision:crypto.randomUUID()};
+ const data={provider,sender,host,recipient,secret,enabled,sendTime,start,revision:crypto.randomUUID()};
  const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',digestKey,iv);
  const body=Buffer.concat([cipher.update(JSON.stringify(data)),cipher.final()]);
  db.prepare('INSERT OR REPLACE INTO digest_settings VALUES(1,?)').run(Buffer.concat([iv,cipher.getAuthTag(),body]).toString('base64'));
@@ -1359,7 +1365,23 @@ function assetDigest(day){
  <table width="100%" cellpadding="7" cellspacing="0" style="font-size:13px;text-align:right"><tr><th align="left">分类 / 账户</th><th>余额</th><th>占总资产</th><th>日变动（幅度）</th></tr>${rows}</table>
  <p>分类行是小计。按账本当日折算金额统计，包含汇率及资金进出影响。前值为零时不计算变动率。</p></div>`;
 }
-async function sendDigest(c,subject,html){
+async function sendResendDigest(c,subject,html,day){
+ if(readDigest().revision!==c.revision)throw Error('配置已变更，请刷新');
+ const key=day?'hengzi-daily-'+day+'-'+c.revision:'hengzi-test-'+crypto.randomUUID();
+ const response=await fetch('https://api.resend.com/emails',{
+  method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),
+  headers:{Authorization:'Bearer '+c.secret,'Content-Type':'application/json','Idempotency-Key':key,'User-Agent':'Hengzi/1.0'},
+  body:JSON.stringify({from:'衡资 <'+c.sender+'>',to:[c.recipient],subject,html})
+ });
+ if(!response.ok){
+  const errors={401:'请检查 Resend API Key',403:'请检查发件域名和密钥权限。测试域名只能发往 Resend 注册邮箱',422:'请检查发件地址和收件地址',429:'Resend 发送频率或额度受限'};
+  throw Object.assign(Error('发送失败'),{publicError:errors[response.status]||'Resend 暂未接受邮件，请稍后重试'});
+ }
+ const result=await response.json();
+ if(!result?.id)throw Error('未确认提交');
+}
+async function sendDigest(c,subject,html,day){
+ if(c.provider==='resend')return sendResendDigest(c,subject,html,day);
  const socket=require('node:tls').connect({host:c.host,servername:c.host,port:465,minVersion:'TLSv1.2',rejectUnauthorized:true});
  const timer=setTimeout(()=>socket.destroy(),30000);
  let submitted=false;
@@ -1409,7 +1431,7 @@ async function dailyDigest(now=Date.now()){
  try{
   closeTrendDays(now);
   const html=assetDigest(day);
-  if(html){await sendDigest(c,'衡资资产日报 · '+day,html);state='sent';}
+  if(html){await sendDigest(c,'衡资资产日报 · '+day,html,day);state='sent';}
   else state='missing';
  }catch(e){state=e.uncertain?'unknown':'failed';}
  db.prepare('UPDATE digest_jobs SET status=? WHERE day=?').run(state,day);
@@ -1433,7 +1455,7 @@ async function digestApi(req,res,path){
  try{
   await sendDigest(c,'衡资 · 邮件配置测试','衡资邮件配置测试成功。本邮件不包含账本数据。');
   return json(res,200,{ok:true});
- }catch{return json(res,502,{error:'未确认发送，请检查邮箱 SMTP 服务、授权码和服务器 465 端口连接。'});}
+ }catch(e){return json(res,502,{error:c.provider==='resend'?(e.publicError||'未确认发送，请检查 Resend 控制台和网络连接。'):'未确认发送，请检查邮箱 SMTP 服务、授权码和服务器 465 端口连接。'});}
  finally{testingDigest=false;}
 }
 
