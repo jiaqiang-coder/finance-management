@@ -557,6 +557,20 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 <div class="section-head"><div><h2>需要关注</h2><p>预算、账单与资产提醒</p></div><button class="link-btn" data-jump="budgets">全部提醒</button></div>
 <div class="alert-list">暂无提醒</div>
 </article>
+<details class="card section-card" id="digestPanel" style="margin-top:20px">
+<summary style="cursor:pointer;font-weight:600">资产日报 <span id="digestState" style="font-weight:400;font-size:13px;color:var(--muted)">邮件设置</span></summary>
+<p>每天北京时间 09:00 发送昨日资产余额、占比及较前一日的变动。请核对收件人，邮件包含账户名称和金额。</p>
+<form id="digestForm" autocomplete="off">
+<fieldset disabled style="border:none;margin:0;padding:0;min-width:0;display:grid;gap:14px">
+<div class="field"><label for="digestTo">收件邮箱</label><input type="email" id="digestTo" required maxlength="254" placeholder="接收资产日报的邮箱"></div>
+<div class="field"><label for="digestFrom">发件邮箱（QQ、163、126 或 Gmail）</label><input type="email" id="digestFrom" required maxlength="254" placeholder="可与收件邮箱相同"></div>
+<div class="field"><label for="digestSecret">SMTP 授权码 / 应用专用密码</label><input type="password" id="digestSecret" autocomplete="new-password" maxlength="256" placeholder="请勿填写邮箱登录密码"></div>
+<label><input id="digestOn" type="checkbox" style="width:auto;height:auto"> 开启每日发送</label>
+<div style="display:flex;flex-wrap:wrap;gap:10px"><button class="btn primary" type="submit">保存设置</button><button class="btn" type="button" id="digestTest">发送测试邮件</button></div>
+</fieldset>
+<p id="digestHint" role="status"></p>
+</form>
+</details>
 </section>
 <section class="view" id="investmentsView">
 <div class="tabs-row" aria-label="投资页面"><button class="active" data-invest-tab="overview">投资总览</button><button data-invest-tab="holdings">我的持仓</button><button data-invest-tab="records">交易记录</button></div>
@@ -757,6 +771,6 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
  <div class="toolbar-right"><button type="button" class="btn" id="cashCancel">取消</button><button class="btn primary" id="cashSave">保存余额</button></div>
 </form>
 </dialog>
-<script src="/app/fm/app.js?v=balance-labels-20261215"></script>
+<script src="/app/fm/app.js?v=digest-20261215"></script>
 </body>
 </html>
