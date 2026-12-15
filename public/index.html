@@ -376,6 +376,11 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 
   </style>
 <style>
+[data-delete-account],#investmentDelete{color:#b64237}
+#deletedAccounts{margin:12px 0}
+#deletedAccounts summary{cursor:pointer;color:var(--muted)}
+#deletedAccounts .deleted-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+#deletedAccounts small{display:block;color:var(--muted)}
 #cashEditor{width:min(400px,calc(100% - 32px));border:1px solid var(--line);border-radius:16px;padding:24px;color:var(--ink);box-shadow:0 20px 60px #15272d25}
 #cashEditor::backdrop{background:#132c3359}
 #cashEditor h2{margin:0;font-size:19px}
@@ -471,7 +476,7 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 </section>
 <section class="view" id="investmentsView">
 <div class="tabs-row" aria-label="投资页面"><button class="active" data-invest-tab="overview">投资总览</button><button data-invest-tab="holdings">我的持仓</button><button data-invest-tab="analysis">投资分析</button><button data-invest-tab="risk">收益与风险</button><button data-invest-tab="records">交易记录</button></div>
-<div class="investment-toolbar"><label>投资账户 <select class="select" id="investmentAccount"><option value="">全部账户</option></select></label><div class="toolbar-right"><button class="btn" id="investmentCreate">新建 / 关联账户</button><button class="btn" id="investmentOpening">添加期初持仓</button><button class="btn primary" id="investmentTrade">记录买卖 / 资金</button></div></div>
+<div class="investment-toolbar"><label>投资账户 <select class="select" id="investmentAccount"><option value="">全部账户</option></select></label><button class="link-btn" id="investmentDelete" hidden>删除账户</button><div class="toolbar-right"><button class="btn" id="investmentCreate">新建 / 关联账户</button><button class="btn" id="investmentOpening">添加期初持仓</button><button class="btn primary" id="investmentTrade">记录买卖 / 资金</button></div></div>
 <p class="status-line investment-messages" id="investmentStatus" role="status"></p>
 <section class="card section-card investment-form" id="investmentCreatePanel" hidden><div class="section-head"><div><h2>建立投资账户</h2><p>关联已有股票账户可避免重复统计资产；历史日终快照保留。</p></div><button class="link-btn" id="investmentCreateClose">收起</button></div><form id="investmentCreateForm"><div class="form-grid"><div class="field"><label for="investmentName">账户名称</label><input id="investmentName" maxlength="100" required placeholder="例如：港美股账户"></div><div class="field"><label for="investmentExisting">关联现有资产（可选）</label><select id="investmentExisting"><option value="">创建新账户</option></select></div><label class="field full"><span><input id="investmentReplace" type="checkbox"> 我确认：关联后该账户改为持仓与现金计算，原手工估值将被替代。请随后补齐期初现金和股票。</span></label></div><p id="investmentCreateError" class="field-error" role="alert"></p><button type="submit" class="btn primary" id="investmentCreateSave">建立账户</button></form></section>
 <section class="card section-card investment-form" id="investmentEventPanel" hidden><div class="section-head"><div><h2>记录持仓与已成交交易</h2><p>记录账本，不向券商下单。请按日期顺序录入。</p></div><button class="link-btn" id="investmentEventClose">收起</button></div><form id="investmentEventForm"><div class="form-grid"><div class="field"><label for="investmentEventType">记录类型</label><select id="investmentEventType"><option value="opening">期初股票持仓</option><option value="buy">买入</option><option value="sell">卖出</option><option value="cash_opening">期初现金</option><option value="deposit">入金</option><option value="withdraw">出金</option></select></div><div class="field"><label for="investmentEventDay">实际日期</label><input id="investmentEventDay" type="date" required></div><div id="investmentSecurityFields" class="field full"><div class="form-grid"><div class="field"><label for="investmentMarket">市场 / 交易所</label><select id="investmentMarket"><option value="US:NASDAQ">美股 NASDAQ · USD</option><option value="US:NYSE">美股 NYSE · USD</option><option value="US:AMEX">美股 AMEX · USD</option><option value="HK:HKEX">港股 HKEX · HKD</option><option value="CN:SSE">沪市 SSE · CNY</option><option value="CN:SZSE">深市 SZSE · CNY</option></select></div><div class="field"><label for="investmentSymbol">证券代码</label><input id="investmentSymbol" maxlength="24" placeholder="例如：AAPL / 0700 / 600519"></div><div class="field"><label for="investmentSecurityName">证券名称</label><input id="investmentSecurityName" maxlength="80" placeholder="例如：苹果"></div><div class="field"><label for="investmentQuantity">数量（股／份）</label><input id="investmentQuantity" type="number" min="0.000001" step="any"></div><div class="field"><label for="investmentPrice">成交价 / 期初平均成本（原币）</label><input id="investmentPrice" type="number" min="0.000001" step="any"></div><div class="field"><label for="investmentFee">成交费用（原币）</label><input id="investmentFee" type="number" min="0" step="any" value="0"></div></div></div><div id="investmentCashFields" class="field full" hidden><div class="form-grid"><div class="field"><label for="investmentCashCurrency">现金币种</label><select id="investmentCashCurrency"><option>CNY</option><option>USD</option><option>HKD</option></select></div><div class="field"><label for="investmentCashAmount">金额</label><input id="investmentCashAmount" type="number" min="0.01" step="0.01"></div></div></div></div><p id="investmentEventNote" class="app-notice"></p><p id="investmentEventError" class="field-error" role="alert"></p><button class="btn primary" id="investmentEventSave" type="submit">核对并保存记录</button></form></section>
@@ -502,6 +507,7 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 <div class="toolbar-left"><div class="search"><i data-lucide="search"></i><input class="input" id="accountSearch" placeholder="搜索账户或资产"/></div><select class="select" id="accountKindFilter"><option>全部类型</option><option>现金账户</option><option>投资资产</option><option>负债</option></select></div>
 <button class="btn" id="addAccountBtn"><i data-lucide="plus"></i>新增账户</button>
 </div>
+<details id="deletedAccounts" hidden><summary id="deletedCount">已删除账户</summary><div id="deletedRows"></div></details>
 <article class="card table-wrap">
 <table id="accountsTable">
 <thead><tr><th>账户 / 资产</th><th>类型</th><th>币种</th><th>更新方式</th><th class="num">当前价值</th><th class="num">操作</th></tr></thead>
@@ -639,6 +645,6 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
  <div class="toolbar-right"><button type="button" class="btn" id="cashCancel">取消</button><button class="btn primary" id="cashSave">保存余额</button></div>
 </form>
 </dialog>
-<script src="/app/fm/app.js?v=cash-edit-20261215"></script>
+<script src="/app/fm/app.js?v=account-restore-20261215"></script>
 </body>
 </html>

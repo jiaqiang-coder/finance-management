@@ -221,6 +221,36 @@ with tempfile.TemporaryDirectory() as tmp:
   assert book()['cash']==before['cash'] and not call('transactions')[0]['transactions']
   # Base account and preexisting values survive additive migration and restart.
   assert any(a['id']==old and a['value_cny']==100 for a in call('accounts')[0]['accounts'])
+  tx={'type':'expense','occurredOn':today,'merchant':'测试','amount':5,'accountId':old}
+  call('transactions',tx,expected=201)
+  def lifecycle(a):
+   return dict(confirm=True,name=a['name'],valueCny=a['value_cny'],deletedAt=a['deleted_at'],bookVersion=a.get('bookVersion'))
+  debt=call('accounts',{'name':'借款','kind':'liability','category':'流动负债','valueCny':50},expected=201)[0]['id']
+  for aid in (old,debt,ident):
+   route=f'accounts/{aid}'
+   a=next(a for a in call('accounts')[0]['accounts'] if a['id']==aid)
+   original=call('summary')[0]
+   data=lifecycle(a)
+   call(route,data,method='DELETE',auth=False,expected=401)
+   call(route,{},method='DELETE',expected=400)
+   call(route,{**data,'valueCny':-1},method='DELETE',expected=409)
+   call(route,data,method='DELETE')
+   call(route,data,method='DELETE',expected=404)
+   stop();start()
+   listing=call('accounts')[0]
+   assert not any(x['id']==aid for x in listing['accounts'])
+   assert call('transactions')[0]['transactions'][0]['account_name']=='原有银行'
+   call('transactions',{**tx,'accountId':aid},expected=400)
+   key='liabilities' if aid==debt else 'assets'
+   assert abs(call('summary')[0][key]-original[key]+a['value_cny'])<.01
+   assert abs(call('trend')[0]['today']['totals']['CNY'][key]-call('summary')[0][key])<.01
+   if aid==ident:
+    assert not any(b['id']==ident for b in call('investments')[0]['books'])
+    call(f'investments/accounts/{aid}/events',event('deposit',currency='CNY',amount=10),expected=400)
+   call(route+'/restore',lifecycle(listing['deleted'][0]))
+   assert abs(call('summary')[0][key]-original[key])<.01
+  assert book()['cash']==before['cash'] and book()['positions']==before['positions']
+  print('PASS archive and restore: asset, liability, investment, auth, stale forms, snapshots, ledger and restart')
  finally:
   if proc and proc.poll() is None:stop()
 print('PASS investments: auth, explicit account linkage, migration, FX rollback, weighted costs, cash, sell P&L, idempotency, validation, undo audit, quotes, failed-provider retention and restart persistence')

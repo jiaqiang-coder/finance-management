@@ -98,6 +98,27 @@ function accountIcon(category) {
   return ['账', ''];
 }
 
+let accountChanging=false;
+async function changeAccountStatus(account,restore=false){
+ if(!account||accountChanging||investmentBusy)return;
+ const name=account.name;
+ const prompt=restore?'恢复「'+name+'」并重新计入当前资产或负债？':
+  '删除「'+name+'」？\n当前'+(account.kind==='liability'?'负债':'资产')+' '+trendFormat(account.value_cny,'CNY')+' 将移出汇总。'+
+  (account.investment_linked?'\n该账户的持仓与现金会一并移出投资统计，不会发生真实交易。':'')+
+  '\n流水、交易与历史快照保留，可在「资产账户 → 已删除账户」恢复。';
+ if(!confirm(prompt))return;
+ accountChanging=true;
+ try{
+  await api('/app/fm/api/accounts/'+account.id+(restore?'/restore':''),{method:restore?'POST':'DELETE',body:JSON.stringify({
+   confirm:true,name,valueCny:account.value_cny,deletedAt:account.deleted_at,bookVersion:account.bookVersion
+  })});
+  el('investmentEventPanel').hidden=true;el('investmentCreatePanel').hidden=true;
+  for(const id of ['investmentEditPanel','investmentQuotePanel'])el(id)?.remove();
+  await refreshInvestments();
+  showToast(restore?'账户已恢复':'账户已删除，可在资产账户中恢复');
+ }catch(e){showToast(e.message);}
+ finally{accountChanging=false;}
+}
 async function loadAccounts() {
   const payload = await api('/app/fm/api/accounts');
   state.accounts = payload.accounts;
@@ -113,7 +134,7 @@ async function loadAccounts() {
       <td>${escapeHtml(account.currency)}<br><small>${Number(account.original_value).toLocaleString('zh-CN')}</small></td>
       <td>${escapeHtml(account.update_method)}${account.fx_mode==='auto'&&account.fx_rate?`<br><small>汇率 ${Number(account.fx_rate).toFixed(6)} · ${escapeHtml(account.fx_updated_at||'')}</small>`:''}</td>
       <td class="num ${value < 0 ? 'down' : ''}">${money.format(value)}</td>
-      <td class="num">${account.investment_linked?'<button class="btn" data-jump-investment>管理持仓</button>':`<button class="btn" data-edit-account="${account.id}">编辑</button>`}</td>
+      <td class="num">${account.investment_linked?'<button class="btn" data-jump-investment>管理持仓</button>':`<button class="btn" data-edit-account="${account.id}">编辑</button>`} <button class="btn" data-delete-account="${account.id}">删除</button></td>
     </tr>`;
   }).join('');
   const assetTotal = state.accounts.filter(account => account.kind === 'asset').reduce((sum, account) => sum + account.value_cny, 0);
@@ -123,6 +144,12 @@ async function loadAccounts() {
   summaryValues[0].textContent = money.format(assetTotal - propertyTotal);
   summaryValues[1].textContent = money.format(propertyTotal);
   summaryValues[2].textContent = money.format(liabilityTotal);
+  const removed=payload.deleted||[];
+  el('deletedAccounts').hidden=!removed.length;
+  el('deletedCount').textContent='已删除账户（'+removed.length+'）';
+  el('deletedRows').innerHTML=removed.map(a=>`<div class="deleted-row"><div>${escapeHtml(a.name)}<small>${escapeHtml(a.category)} · ${trendFormat(a.value_cny,'CNY')} · ${aiDate(a.deleted_at)} 删除</small></div><button class="btn" data-restore-account="${a.id}">恢复</button></div>`).join('');
+  document.querySelectorAll('[data-delete-account]').forEach(btn=>btn.onclick=()=>changeAccountStatus(state.accounts.find(a=>a.id===Number(btn.dataset.deleteAccount))));
+  document.querySelectorAll('[data-restore-account]').forEach(btn=>btn.onclick=()=>changeAccountStatus(removed.find(a=>a.id===Number(btn.dataset.restoreAccount)),true));
   document.querySelectorAll('[data-edit-account]').forEach(btn=>btn.addEventListener('click',()=>openAccountEditor(Number(btn.dataset.editAccount))));
   document.querySelectorAll('[data-jump-investment]').forEach(b=>b.onclick=()=>switchView('investments'));
   applyAccountFilters();
@@ -315,6 +342,9 @@ function renderLedgerEditor(fields,old){
     '<div class="field"><label>账户<select name="accountId">'+accountOptions('未指定账户')+'</select></label></div></div>'+
     '<div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary" type="submit">'+(old?'确认修改':'保存流水')+'</button><button class="btn" type="button" id="ledgerCancel">取消</button></div></form>';
   const form=el('ledgerForm');
+  if(old?.account_id&&!state.accounts.some(a=>a.id===old.account_id)){
+    form.elements.accountId.add(new Option((old.account_name||'原账户')+'（已删除）',old.account_id));
+  }
   form.elements.accountId.value=fields.accountId??'';
   el('ledgerCancel').onclick=()=>{result.textContent='';ledgerStatus('已取消，流水未变更')};
   form.onsubmit=async e=>{
@@ -689,6 +719,9 @@ function investmentQuoteText(p){
 }
 function renderInvestments(){
  if(!investmentData)return;const books=investmentBooks(),complete=books.every(b=>b.complete),sum=k=>books.reduce((n,b)=>n+(b[k]||0),0),positions=books.flatMap(b=>b.positions.map(p=>({...p,bookId:b.id,bookName:b.name}))),held=positions.filter(p=>p.quantity>0);
+ const chosen=books.find(b=>b.id===Number(el('investmentAccount').value));
+ el('investmentDelete').hidden=!chosen;
+ el('investmentDelete').onclick=()=>chosen&&changeAccountStatus({id:chosen.id,name:chosen.name,kind:'asset',investment_linked:true,bookVersion:chosen.version,deleted_at:null,value_cny:chosen.accountValue});
  const status=[books.length?`已读取 ${books.length} 个账户；数据保存在服务器。`:'先新建投资账户，或关联现有股票资产，避免重复统计。',investmentData.providerConfigured?`每日北京时间 08:00 后更新前一天及之前最近交易日收盘价，休市沿用最近收盘价；来源：${investmentData.quoteProvider||'行情服务'}。`:'尚未更新：未配置自动行情；保留原报价，录入价格只作参考。',...books.filter(b=>!b.complete).map(b=>b.name+' 缺少 '+b.missing.join('、')+'；保留资产总览上次估值。'),...(books.some(b=>b.fx.stale)?['汇率未同步或已过期，请检查汇率管理。']:[]),investmentData.latestJob?.message||''];el('investmentStatus').textContent=status.filter(Boolean).join('\n');
  for(const [id,key] of [['investmentNet','netValueCny'],['investmentUnrealized','unrealizedCny'],['investmentRealized','realizedCny']]){const n=complete?sum(key):null;el(id).textContent=n===null?'—':id==='investmentNet'?money.format(n):changeText(n);el(id).className=id==='investmentNet'?'':changeClass(n);}
  const total=complete?sum('netValueCny'):0,allocation=held.slice().sort((a,b)=>(b.marketValueCny||0)-(a.marketValueCny||0)).map(p=>{const percentage=total>0&&p.marketValueCny!==null?p.marketValueCny/total*100:null;return `<div class="investment-bar-row"><span>${escapeHtml(p.name)}</span><div class="investment-bar"><span style="width:${Math.min(100,percentage||0)}%"></span></div><span class="num">${percentage===null?'—':percentage.toFixed(1)+'%'}</span></div>`;}).join('');renderInvestmentPie(books);renderHoldingTrend();el('investmentRisk').innerHTML=allocation||'<p class="empty-state">暂无持仓数据</p>';
