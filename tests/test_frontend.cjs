@@ -169,3 +169,11 @@ const markup=fs.readFileSync('public/index.html','utf8');
 assert(!/data-invest-tab="(analysis|risk)"/.test(markup));
 assert.match(markup,/id="reportsView"[\s\S]*data-report-tab="investment"[\s\S]*id="holdingChart"[\s\S]*id="reportProfits"[\s\S]*id="investmentRisk"/);
 console.log('PASS investment report navigation and cross-account concentration');
+
+const shots=vm.runInContext(`shotParse("代码 持仓数量 成本价 现价\\n00700 1,500 200.0 305.40\\nAAPL 12.5 31 45.55\\n600519 90 99 102",[{market:'HK',symbol:'00700'},{market:'US',symbol:'AAPL'}])`,context);
+assert.equal(shots[0].quantity,1500);assert.equal(shots[0].price,305.4);
+assert.equal(shots[1].quantity,12.5);assert.equal(shots[1].price,45.55);
+assert.equal(shots[2].price,undefined);
+assert.equal(vm.runInContext("shotMatch({symbol:'700'},[{market:'HK',symbol:'00700'}]).symbol",context),'00700');
+assert.equal(vm.runInContext("shotMatch({name:'同名'},[{name:'同名'},{name:'同名'}])",context),null);
+console.log('PASS screenshot local parsing: columns, separators, fractional shares, unknown and ambiguous securities');

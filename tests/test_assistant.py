@@ -44,6 +44,10 @@ with tempfile.TemporaryDirectory() as t:
   for url in ['http://ai.example.test/v1/chat/completions','https://internal.test/api','https://localhost/api','https://user:pass@ai.example.test/api','https://ai.example.test/api?key=abc']:
    call('assistant/config',{**config,'url':url},method='PUT',expected=400)
   saved=call('assistant/config',config,method='PUT')[0]
+  shot={'text':'OCR test input','provider':config['url'],'model':config['model'],'share':True}
+  call('investments/screenshot/parse',{**shot,'share':False},expected=409)
+  call('investments/screenshot/parse',{**shot,'provider':'https://wrong.example.test'},expected=409)
+  assert call('investments/screenshot/parse',shot)[0]['rows'][0]['quantity']==200
   assert saved['configured'] and saved['hasKey'] and 'key' not in saved
   with sqlite3.connect(app/'data/hengzi.db') as c:assert config['key'] not in c.execute('SELECT payload FROM ai_settings').fetchone()[0]
   call('assistant/config/test',{})

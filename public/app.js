@@ -828,7 +828,199 @@ function editCashBalance(book,currency){
  };
  dialog.showModal();input.select();
 }
+// Verified OCR assets run locally. No image or raw OCR text goes to the ledger.
+let shotEngine;
+async function loadShotEngine(){
+ const cdn='https://cdn.jsdelivr.net/npm/';
+ const files=[
+  ['tesseract.js@6.0.1/dist/tesseract.min.js','10fff78484067759c43028a02a72d76d0b90eb17302bb23b58a9ec5410bc928b'],
+  ['tesseract.js@6.0.1/dist/worker.min.js','38645599043239c0eb6db08a6504a92dcdc292200535f3e9339cd77c4443b842'],
+  ['tesseract.js-core@6.0.0/tesseract-core-lstm.wasm.js','775a35df6f2ae100e02609443e6bd5cafcd07983dd6175454ca4a432a7730687'],
+  ['@tesseract.js-data/eng@1.0.0/4.0.0_best_int/eng.traineddata.gz','45b4cb346724ac1774f1c36f42f182b887bcdb28ebe63e6fff90ac41f3fcff91'],
+  ['@tesseract.js-data/chi_sim@1.0.0/4.0.0_best_int/chi_sim.traineddata.gz','b8a23f10c7de500891eb458a8adc9cc58ab7f242f08b7d149f5e9aea4ad5db7c']
+ ];
+ const data=await Promise.all(files.map(async([path,digest])=>{
+  const res=await fetch(cdn+path,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(45000)});
+  if(!res.ok)throw Error('识别组件加载失败');
+  const bytes=await res.arrayBuffer();
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
+  if(hash!==digest)throw Error('识别组件校验失败');
+  return bytes;
+ }));
+ const url=bytes=>URL.createObjectURL(new Blob([bytes],{type:'text/javascript'}));
+ const script=document.createElement('script');script.src=url(data[0]);
+ try{await new Promise((resolve,reject)=>{script.onload=resolve;script.onerror=reject;document.head.append(script);});}
+ finally{URL.revokeObjectURL(script.src);script.remove();}
+ const packs=Object.fromEntries(['eng','chi_sim'].map((code,i)=>[code+'.traineddata.gz',URL.createObjectURL(new Blob([data[i+3]]))]));
+ const wrapper=`const packs=${JSON.stringify(packs)};const readPack=self.fetch.bind(self);
+ self.fetch=path=>readPack(packs[String(path).split('/').pop()]);
+ importScripts("${url(data[1])}");`;
+ return {workerPath:url(wrapper),corePath:url(data[2])+'#core.js'};
+}
+async function shotRecognize(file){
+ const bitmap=await createImageBitmap(file);
+ const canvas=document.createElement('canvas');
+ const scale=Math.min(2,1800/bitmap.width,4200/bitmap.height);
+ canvas.width=Math.round(bitmap.width*scale);canvas.height=Math.round(bitmap.height*scale);
+ const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+ shotEngine??=loadShotEngine().catch(e=>{shotEngine=null;throw e;});
+ const {workerPath,corePath}=await shotEngine;
+ const worker=await Tesseract.createWorker('eng+chi_sim',1,{workerPath,corePath,cacheMethod:'none',errorHandler:()=>{}});
+ try{
+  await worker.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1'});
+  return (await worker.recognize(canvas)).data.text;
+ }finally{await worker.terminate();}
+}
+function shotSymbol(s){
+ return String(s??'').normalize('NFKC').trim().toUpperCase().replace(/^(?:SH|SZ|HK)[.:]?(?=\d)/,'').replace(/\.(?:SS|SH|SZ|HK|US)$/,'');
+}
+function shotMatch(row,held){
+ const symbol=shotSymbol(row.symbol);
+ const candidates=held.filter(p=>symbol?(p.market==='HK'&&/^\d{1,5}$/.test(symbol)?Number(p.symbol)===Number(symbol):shotSymbol(p.symbol)===symbol):row.name&&p.name===row.name);
+ return candidates.length===1?candidates[0]:null;
+}
+function shotParse(text,held){
+ const rows=[];
+ let columns=[];
+ for(const line of text.normalize('NFKC').split(/\n/)){
+  const clean=line.replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g,'$1').replace(/(\d),(?=\d{3}(?:\D|$))/g,'$1');
+  const header=clean.match(/持仓数量|持股数量|数量|持仓股数|股数|可用|现价|最新价|报价|市价|成本价?|市值|盈亏|涨跌幅|qty|quantity|price|last|cost|value/gi);
+  if(header?.length>=2&&!/\d/.test(clean)){columns=header;continue;}
+  const parts=clean.trim().split(/[\s|]+/).filter(Boolean);
+  const matches=parts.map((v,i)=>({i,p:shotMatch({symbol:v},held)})).filter(x=>x.p);
+  const unique=[...new Set(matches.map(m=>m.p))];
+  if(unique.length>1){rows.push({symbol:parts[0]});continue;}
+  let hit=matches[0];
+  if(!hit){
+   const names=held.filter(p=>p.name?.length>=2&&clean.includes(p.name));
+   if(names.length===1&&!parts.some(v=>/^\d{5,6}$/.test(v)))hit={p:names[0],i:-1};
+  }
+  if(!hit){
+   if(parts.length>=2&&/^(?:\d{4,6}|[A-Z]{1,6})$/.test(parts[0])&&/\d/.test(clean))rows.push({symbol:parts[0]});
+   continue;
+  }
+  const nums=parts.filter((v,i)=>i!==hit.i).map(v=>v.replace(/^(?:HK|US)?[$¥￥]/,'')).filter(v=>/^[+-]?\d+(?:\.\d+)?%?$/.test(v));
+  const pick=i=>i>=0&&/^\d+(?:\.\d+)?$/.test(nums[i])?Number(nums[i]):null;
+  const simple=nums.length===2&&!columns.length;
+  if(!simple&&columns.length!==nums.length){rows.push({symbol:hit.p.symbol,name:hit.p.name});continue;}
+  const quantity=pick(simple?0:columns.findIndex(c=>/数量|股数|qty|quantity/i.test(c)));
+  const price=pick(simple?1:columns.findIndex(c=>/现价|最新价|报价|市价|price|last/i.test(c)));
+  rows.push({symbol:hit.p.symbol,name:hit.p.name,quantity,price});
+ }
+ return rows;
+}
+function bindShotImport(){
+ const dialog=el('shotDialog'),select=el('shotAccount'),file=el('shotFile'),status=el('shotStatus'),list=el('shotRows'),save=el('shotSave'),raw=el('shotText'),day=el('shotDay'),preview=el('shotPreview');
+ let books=[],token=0,busy=false,saving=false,requestId;
+ const book=()=>books.find(b=>b.id===Number(select.value));
+ const held=()=>book()?.positions.filter(p=>p.quantity>0)||[];
+ const selected=()=>Array.from(list.children).filter(line=>line.querySelector('input').checked);
+ function count(){
+  const n=selected().length;
+  el('shotCount').textContent='已选 '+n+' / '+list.children.length+' 行';
+  save.disabled=busy||!n||!book();
+ }
+ function lock(value){
+  busy=value;
+  for(const node of [select,file,raw,day,el('shotAI'),el('shotLocal'),el('shotAdd')])node.disabled=value;
+  list.inert=value;count();
+ }
+ function add(row={}){
+  if(list.children.length>=100)return;
+  const positions=held(),p=shotMatch(row,positions),line=document.createElement('div');
+  line.className='shotLine';
+  line.innerHTML=`<input type="checkbox" aria-label="确认第 ${list.children.length+1} 行"><label>证券<select class="select"><option value="">请选择已有持仓</option>${positions.map(v=>`<option value="${v.id}">${escapeHtml(v.symbol+' '+v.name+' · '+v.currency)}</option>`).join('')}</select><small></small></label><label>持仓数量<input class="input" type="number" min="0" step="0.000001" required inputmode="decimal"><small></small></label><label>原币报价<input class="input" type="number" min="0.00000001" step="any" required inputmode="decimal"><small></small></label>`;
+  const dropdown=line.querySelector('select'),[check,qty,price]=line.querySelectorAll('input'),notes=line.querySelectorAll('small');
+  const fill=(input,v)=>{if(typeof v==='number'&&Number.isFinite(v)&&v>=0)input.value=v;};
+  if(p){fill(qty,row.quantity);fill(price,row.price);}
+  dropdown.value=p?String(p.id):'';
+  function update(){
+   const match=positions.find(v=>v.id===Number(dropdown.value));
+   notes[0].textContent=match?(row.symbol||row.name?'原图识别：'+String(row.symbol||row.name):'请对照原图'):String(row.symbol||row.name||'未匹配')+' · 待核对';
+   notes[1].textContent=match?'原数量 '+match.quantity:'';
+   notes[2].textContent=match?'原报价 '+(match.price??'—'):'';
+   check.checked=false;count();
+  }
+  dropdown.onchange=update;check.onchange=count;
+  list.append(line);update();
+ }
+ function render(rows){
+  list.replaceChildren();rows.slice(0,100).forEach(add);count();
+  status.textContent=rows.length?'识别到 '+rows.length+' 行，请逐行核对并勾选。空白字段需补填。':'未匹配到持仓。可修正识别文字、用 AI 整理或手动补一行。';
+  if(rows.length>100)status.textContent='仅展示前 100 行，请将长截图分段识别。';
+  if(!rows.length)el('shotDetails').open=true;
+ }
+ const local=()=>render(shotParse(raw.value,held()));
+ el('shotOpen').onclick=()=>{
+  books=investmentData?.books||[];
+  if(!books.length)return showToast('请先建立投资账户');
+  select.innerHTML='<option value="">请选择投资账户</option>'+books.map(b=>`<option value="${b.id}">${escapeHtml(b.name)}</option>`).join('');
+  select.value=el('investmentAccount').value;
+  day.value=day.max=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+  requestId=crypto.randomUUID();status.textContent='';el('shotDetails').open=false;lock(false);dialog.showModal();
+ };
+ select.onchange=()=>{list.replaceChildren();count();if(raw.value)local();else status.textContent=held().length?'':'请先在所选账户添加持仓。';};
+ el('shotAdd').onclick=()=>{if(!held().length)return status.textContent='请选择已有持仓的投资账户';add();};
+ el('shotLocal').onclick=local;
+ el('shotClose').onclick=()=>{if(!saving)dialog.close();};
+ dialog.oncancel=e=>{if(saving)e.preventDefault();};
+ function clearImage(){if(preview.src)URL.revokeObjectURL(preview.src);preview.removeAttribute('src');preview.hidden=true;}
+ dialog.onclose=()=>{token++;clearImage();list.replaceChildren();file.value=raw.value='';books=[];};
+ file.onchange=async()=>{
+  const image=file.files[0];if(!image)return;
+  const current=++token;clearImage();list.replaceChildren();raw.value='';count();
+  if(!/^image\/(jpeg|png|webp)$/.test(image.type)||image.size>12*1024*1024){file.value='';return status.textContent='请选择 12 MB 以内的 JPG、PNG 或 WebP 图片';}
+  preview.src=URL.createObjectURL(image);preview.hidden=false;lock(true);status.textContent='正在本机识别，首次加载识别组件可能需要一些时间…';
+  let timer;
+  try{
+   const text=await Promise.race([shotRecognize(image),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('识别超时')),90000);})]);
+   if(current!==token)return;
+   raw.value=text;local();
+   if(!book())status.textContent='请先选择要更新的投资账户。';else if(!held().length)status.textContent='该账户没有持仓，请先添加期初持仓。';
+  }catch{if(current===token){el('shotDetails').open=true;status.textContent='本机识别失败，请检查网络、裁剪后重试，或粘贴文字进行匹配。';}}
+  finally{clearTimeout(timer);if(current===token){lock(false);file.value='';}}
+ };
+ el('shotAI').onclick=async()=>{
+  if(!raw.value.trim())return status.textContent='请先识别或粘贴持仓文字。';
+  const current=++token;lock(true);
+  try{
+   const c=await api('/app/fm/api/assistant/config');
+   if(current!==token)return;
+   if(!c.configured)throw Error('请先配置 AI 助手，或使用本地匹配。');
+   if(!confirm('将文本框内全部文字发送至 '+new URL(c.url).host+'（'+c.model+'）整理并替换预览？请先删除账号等隐私信息。不会发送原图。'))return;
+   status.textContent='正在整理持仓文字…';
+   const result=await api('/app/fm/api/investments/screenshot/parse',{method:'POST',body:JSON.stringify({text:raw.value,share:true,provider:c.url,model:c.model})});
+   if(current===token)render(result.rows);
+  }catch(e){if(current===token)status.textContent=e.message;}
+  finally{if(current===token)lock(false);}
+ };
+ save.onclick=async()=>{
+  if(busy||investmentBusy||!book())return;
+  const target=book(),rows=[];
+  try{
+   if(!day.value||!day.reportValidity())throw Error('请核对截图报价日期');
+   for(const line of selected()){
+    const p=held().find(v=>v.id===Number(line.querySelector('select').value));
+    if(!p||rows.some(r=>r.id===p.id))throw Error('请匹配证券，同一证券只能勾选一次。');
+    const [,qty,price]=line.querySelectorAll('input');
+    if(!qty.reportValidity()||!price.reportValidity())throw Error('请检查数量及报价，报价必须大于零。');
+    rows.push({id:p.id,symbol:p.symbol,currency:p.currency,quantity:qty.valueAsNumber,price:price.valueAsNumber,oldQuantity:p.quantity,oldPrice:p.price,oldDate:p.quoteDate});
+   }
+   if(!rows.length)return;
+   const zero=rows.filter(r=>!r.quantity).map(r=>r.symbol);
+   if(!confirm('确认更新「'+target.name+'」的 '+rows.length+' 只持仓？同一证券的报价将在其他账户同步。'+(zero.length?'\n将清零：'+zero.join('、'):'')+'\n仅核对持仓，不生成买卖记录。'))return;
+   saving=investmentBusy=true;lock(true);
+   const result=await api('/app/fm/api/investments/accounts/'+target.id+'/screenshot',{method:'POST',body:JSON.stringify({confirm:true,expectedVersion:target.version,quoteDay:day.value,requestId,rows})});
+   dialog.close();el('investmentAccount').value=String(target.id);el('investmentAccount').onchange();investmentTab('holdings');
+   await refreshInvestments().catch(()=>showToast('已导入，请刷新页面查看汇总'));
+   showToast('已更新 '+result.updated+' 只持仓');
+  }catch(e){status.textContent=e.message;status.scrollIntoView({block:'nearest'});}
+  finally{if(saving){saving=investmentBusy=false;lock(false);}}
+ };
+}
+
 function bindInvestments(){
+ bindShotImport();
  el('investmentDays').onchange=el('reportInvestmentAccount').onchange=renderPortfolioReport;
  window.addEventListener('resize',()=>{if(el('reportsView').classList.contains('active'))renderPortfolioReport();});
  document.querySelectorAll('[data-invest-tab]').forEach(b=>b.onclick=()=>investmentTab(b.dataset.investTab));el('investmentAccount').onchange=()=>{el('investmentEventPanel').hidden=true;for(const id of ['investmentQuotePanel','investmentEditPanel']){const panel=el(id);if(panel)panel.remove();}renderInvestments();};

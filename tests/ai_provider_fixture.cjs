@@ -12,6 +12,7 @@ global.fetch=async(url,options={})=>{
  if(lastUser.includes('损坏响应'))return new Response('bad-json');
  if(lastUser.includes('等待'))await new Promise(r=>setTimeout(r,500));
  const answer=(content,finish_reason='stop')=>new Response(JSON.stringify({choices:[{finish_reason,message:{role:'assistant',content,...(/deepseek/i.test(b.model)?{reasoning_content:'fixture-private-reasoning'}:{})}}]}));
+ if(lastUser==='OCR test input'&&!b.tools)return answer(JSON.stringify({rows:[{symbol:'AAPL',quantity:200,price:23.5}]}));
  const call=(name,args)=>new Response(JSON.stringify({choices:[{message:{role:'assistant',content:null,...(/deepseek/i.test(b.model)?{reasoning_content:'fixture-private-reasoning'}:{}),tool_calls:[{id:'call-'+b.messages.length,type:'function',function:{name,arguments:typeof args==='string'?args:JSON.stringify(args)}}]}}]}));
  if(/deepseek/i.test(b.model)&&b.tools){if(!b.thinking||b.max_tokens<16000||b.messages.some(m=>m.role==='assistant'&&typeof m.reasoning_content!=='string'))return new Response('{}',{status:400});}
  if(lastUser.includes('上一段因输出上限中断'))return answer('接续内容：请先核对数据，再完成后续行动。',b.messages.some(m=>m.content?.includes('持续截断'))?'length':'stop');
