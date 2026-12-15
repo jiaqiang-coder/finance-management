@@ -464,16 +464,36 @@ function bindDigest(){
  const el=id=>document.getElementById('digest'+id);
  const hint=message=>{el('Hint').textContent=message;};
  const path='/app/fm/api/digest';
- let revision='',sender='';
+ let revision='',sender='',provider='',hasSecret=false;
+ function updateProvider(){
+  const resend=el('Provider').value==='resend';
+  const keep=hasSecret&&provider===el('Provider').value&&sender===el('From').value.trim();
+  el('Guide').hidden=!resend;
+  el('SenderLabel').textContent=resend?'发件地址（已验证域名）':'发件邮箱（QQ、163、126 或 Gmail）';
+  el('From').placeholder=resend?'reports@mail.example.com':'可与收件邮箱相同';
+  el('KeyLabel').textContent=resend?'Resend API Key':'SMTP 授权码 / 应用专用密码';
+  el('Secret').placeholder=keep?'已加密保存，留空保留原凭证':resend?'re_…':'请勿填写邮箱登录密码';
+  el('Secret').required=!keep;
+ }
+ el('Provider').onchange=()=>{
+  el('Secret').value='';
+  el('From').value=provider===el('Provider').value?sender:'';
+  el('On').checked=false;
+  updateProvider();
+  hint('切换服务后请保存并测试，确认收到邮件后再开启日报。');
+ };
  function render(c){
   revision=c.revision;
   sender=c.sender;
+  provider=c.provider;
+  hasSecret=c.hasSecret;
+  el('Provider').value=provider;
   el('From').value=sender;
   el('To').value=c.recipient;
   el('Time').value=c.sendTime;
   el('On').checked=c.enabled;
   el('Secret').value='';
-  el('Secret').placeholder=c.hasSecret?'已加密保存，留空保留原授权码':'请勿填写邮箱登录密码';
+  updateProvider();
   el('Test').disabled=!c.hasSecret;
   const statuses={sent:'已提交邮件服务器',missing:'无昨日快照',failed:'发送失败',unknown:'投递状态未知，请核对邮箱',sending:'发送中'};
   el('State').textContent=[c.enabled?'每日 '+c.sendTime:'未开启',c.last?c.last.day+' 日报'+statuses[c.last.status]:''].filter(Boolean).join(' · ');
@@ -482,13 +502,14 @@ function bindDigest(){
  }
  form.oninput=()=>{
   el('Test').disabled=true;
-  hint(sender&&sender!==el('From').value.trim()?'更换发件邮箱需要重新填写授权码。':'请保存更改，发送时以最新保存的邮箱和时间为准。');
+  updateProvider();
+  hint(sender&&sender!==el('From').value.trim()?'更换发件地址需要重新填写凭证。':'请保存更改，发送时以最新保存的邮箱和时间为准。');
  };
  async function submit(test){
   fields.disabled=true;
   hint(test?'正在发送测试邮件…':'正在保存…');
   try{
-   const body=test?{revision}:{revision,sender:el('From').value,recipient:el('To').value,secret:el('Secret').value,sendTime:el('Time').value,enabled:el('On').checked};
+   const body=test?{revision}:{revision,provider:el('Provider').value,sender:el('From').value,recipient:el('To').value,secret:el('Secret').value,sendTime:el('Time').value,enabled:el('On').checked};
    const data=await api(path+(test?'/test':''),{method:'POST',body:JSON.stringify(body)});
    if(test)hint('测试邮件已提交，请检查 '+el('To').value+' 的收件箱和垃圾邮件。');
    else{render(data);hint(data.enabled?'已保存，下次发送至 '+data.recipient:'已保存，自动发送已关闭。');}

@@ -563,8 +563,10 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 <form id="digestForm" autocomplete="off">
 <fieldset disabled style="border:none;margin:0;padding:0;min-width:0;display:grid;gap:14px">
 <div class="field"><label for="digestTo">收件邮箱</label><input type="email" id="digestTo" required maxlength="254" placeholder="接收资产日报的邮箱"></div>
-<div class="field"><label for="digestFrom">发件邮箱（QQ、163、126 或 Gmail）</label><input type="email" id="digestFrom" required maxlength="254" placeholder="可与收件邮箱相同"></div>
-<div class="field"><label for="digestSecret">SMTP 授权码 / 应用专用密码</label><input type="password" id="digestSecret" autocomplete="new-password" maxlength="256" placeholder="请勿填写邮箱登录密码"></div>
+<div class="field"><label for="digestProvider">发信服务</label><select id="digestProvider"><option value="resend">Resend</option><option value="smtp">邮箱 SMTP</option></select></div>
+<small id="digestGuide">启用后，Resend 将处理收件地址及日报内容。请先<a href="https://resend.com/domains" target="_blank" rel="noreferrer">验证发信域名</a>，再<a href="https://resend.com/api-keys" target="_blank" rel="noreferrer">创建仅发送权限的密钥</a>。测试邮件不含账本数据。</small>
+<div class="field"><label id="digestSenderLabel" for="digestFrom">发件邮箱（QQ、163、126 或 Gmail）</label><input type="email" id="digestFrom" required maxlength="254" placeholder="可与收件邮箱相同"></div>
+<div class="field"><label id="digestKeyLabel" for="digestSecret">SMTP 授权码 / 应用专用密码</label><input type="password" id="digestSecret" autocomplete="new-password" maxlength="256" placeholder="请勿填写邮箱登录密码"></div>
 <div class="field"><label for="digestTime">每日发送时间（北京时间）</label><input id="digestTime" type="time" required step="60" value="09:00" style="min-width:0;max-width:100%"><small>若今天已发送或新时间已过，从明天起按新时间发送。</small></div>
 <label><input id="digestOn" type="checkbox" style="width:auto;height:auto"> 开启每日发送</label>
 <div style="display:flex;flex-wrap:wrap;gap:10px"><button class="btn primary" type="submit">保存设置</button><button class="btn" type="button" id="digestTest">发送测试邮件</button></div>
@@ -772,6 +774,6 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
  <div class="toolbar-right"><button type="button" class="btn" id="cashCancel">取消</button><button class="btn primary" id="cashSave">保存余额</button></div>
 </form>
 </dialog>
-<script src="/app/fm/app.js?v=digest-time-20261215"></script>
+<script src="/app/fm/app.js?v=resend-20261215"></script>
 </body>
 </html>
