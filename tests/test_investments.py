@@ -168,6 +168,35 @@ with tempfile.TemporaryDirectory() as tmp:
   result=call('investments/quotes/refresh',{})[0];assert result['updated']==0 and result['failed']==5 and '尚未更新' in result['message'],result
   for b in call('investments')[0]['books']:
    for p in b['positions']:assert p['price']==19 and p['quoteDate']==previous,p
+  # An existing A500 lot keeps its id and basis across the correction and a partial refresh.
+  record(event('opening',market='CN',exchange='SSE',symbol='12345',name='A500',quantity=1000,price=1.05))
+  original_id=next(p for p in book()['positions'] if p['symbol']=='12345')['id']
+  stop()
+  import hashlib,re
+  server=app/'server.js'
+  fixture=hashlib.sha256(b'CN|SSE|12345|A500').hexdigest()
+  server.write_text(re.sub(r"const legacyFundFingerprint='[a-f0-9]+'",f"const legacyFundFingerprint='{fixture}'",server.read_text()))
+  with (app/'fetch-test.cjs').open('a') as f:f.write('''
+ const fallbackFetch=global.fetch;global.fetch=async url=>{
+  const u=new URL(url);
+  if(u.hostname==='quotes.sina.cn'&&u.searchParams.get('symbol')==='sh563360'){
+   const p=JSON.parse(fs.readFileSync('quotes.json','utf8'));
+   return {ok:true,json:async()=>[{day:p.today,close:2,low:1,high:3},{day:p.target,close:1.123,low:1,high:2}]};
+  }
+  return fallbackFetch(url);
+ };
+ ''')
+  quotes(fail=True,today=today,target=previous);start()
+  result=call('investments/quotes/refresh',{})[0]
+  assert result['updated']==1 and result['failed']==5,result
+  overview=call('investments')[0]
+  b=book();holding=next(p for p in b['positions'] if p['symbol']=='563360')
+  assert holding['id']==original_id and holding['quantity']==1000 and holding['cost']==1050
+  assert holding['price']==1.123 and holding['quoteDate']==previous
+  assert overview['calendar'][-1]==today
+  rows=[r for r in overview['history'] if r['day']==today and r['account_id']==ident]
+  assert len(rows)==1 and rows[0]['amount']==sum(p['marketValueCny'] for p in b['positions'])
+  assert rows[0]['amount']<b['netValueCny']
   # Base account and preexisting values survive additive migration and restart.
   assert any(a['id']==old and a['value_cny']==100 for a in call('accounts')[0]['accounts'])
  finally:

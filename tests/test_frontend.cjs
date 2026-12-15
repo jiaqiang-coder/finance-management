@@ -151,3 +151,11 @@ console.log('PASS report rendering: headings, tables, lists, and escaped HTML');
 const portfolioCard=vm.runInContext(`aiDataCard([{name:'asset_summary',ok:true,data:{netWorth:999999,assets:1000000,liabilities:1}}],{diagnosis:{domain:'portfolio',complete:true,asOf:'2026-11-10T04:00:00Z',warnings:[],holdings:[],facts:[{id:'securities_value',value:20000,unit:'CNY'},{id:'portfolio_cash',value:1000,unit:'CNY'},{id:'top_security_weight',value:70,unit:'%'}]}})`,context);
 assert.match(portfolioCard,/证券市值/);assert.doesNotMatch(portfolioCard,/净资产|999,999/);
 console.log('PASS question scope: portfolio cards cannot be replaced by household asset summaries');
+
+const series=vm.runInContext(`holdingSeries([{id:1},{id:2}],['01','02','03','04'],[
+ {day:'01',account_id:1,amount:100},{day:'02',account_id:1,amount:105},
+ {day:'02',account_id:2,amount:104},{day:'03',account_id:2,amount:101},
+ {day:'04',account_id:1,amount:0},{day:'04',account_id:2,amount:90}],7)`,context);
+assert.deepEqual(Array.from(series,p=>p.value),[100,209,null,90]);
+assert.match(vm.runInContext("investmentQuoteText({price:1.123,currency:'CNY',market:'CN',symbol:'563360'})",context),/1\.123/);
+console.log('PASS daily holding chart: account aggregation, gaps, zero balances and ETF precision');

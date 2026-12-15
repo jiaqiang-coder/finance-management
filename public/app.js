@@ -604,6 +604,38 @@ async function loadTrend(day){
 }
 function changeClass(value,invert=false){if(!Number.isFinite(value)||Math.abs(value)<.005)return 'change-neutral';return (invert?-value:value)>0?'change-positive':'change-negative';}
 function changeText(value,currency='CNY'){if(!Number.isFinite(value))return '暂无可比数据';if(Math.abs(value)<.005)return '— 无变化';return (value>0?'+':'−')+trendFormat(Math.abs(value),currency);}
+function drawAmountTrend(chart,points,values,currency,format,title,readout,onDay){
+ const available=values.filter(Number.isFinite);
+  const w=Math.max(280,Math.round(chart.getBoundingClientRect?.().width||640)),h=280,left=78,right=22,top=28,bottom=37,low=Math.min(...available),high=Math.max(...available),padding=Math.max((high-low)*.14,Math.abs(high)*.005,1),min=low-padding,max=high+padding;
+  const x=i=>left+(w-left-right)*(points.length===1?.5:i/(points.length-1)),y=v=>top+(h-top-bottom)*(max-v)/(max-min);
+  let grid='',labels='',paths=[],segment=[],dots='';
+  for(let j=0;j<5;j++){const value=min+(max-min)*j/4,yy=y(value),unit=Math.max(Math.abs(min),Math.abs(max))>=1e8?1e8:Math.max(Math.abs(min),Math.abs(max))>=1e4?1e4:1,precision=Math.max(0,Math.min(5,Math.ceil(-Math.log10((max-min)/4/unit)))),label=new Intl.NumberFormat('zh-CN',{minimumFractionDigits:precision,maximumFractionDigits:precision}).format(value/unit)+(unit===1e8?'亿':unit===1e4?'万':'');grid+=`<line x1="${left}" x2="${w-right}" y1="${yy}" y2="${yy}" stroke="#e5e9ed"/><text x="${left-10}" y="${yy+4}" text-anchor="end" fill="#68777f" font-size="12">${label}</text>`;}
+  const ticks=Math.min(points.length,w<450?3:5);for(let j=0;j<ticks;j++){const i=ticks===1?0:Math.round(j*(points.length-1)/(ticks-1));labels+=`<text x="${x(i)}" y="${h-10}" text-anchor="${ticks===1?'middle':j===0?'start':j===ticks-1?'end':'middle'}" fill="#68777f" font-size="12">${escapeHtml(points[i].day.slice(5).replace('-','/'))}</text>`;}
+  values.forEach((v,i)=>{if(!Number.isFinite(v)){if(segment.length)paths.push(segment);segment=[];return;}segment.push(`${x(i)},${y(v)}`);dots+=`<circle cx="${x(i)}" cy="${y(v)}" r="${points.length>40?1.6:3.5}" fill="#fff" stroke="#19775f" stroke-width="2"/><circle cx="${x(i)}" cy="${y(v)}" r="14" fill="transparent" role="button" tabindex="0" data-trend-day="${points[i].day}" aria-label="${points[i].day} ${escapeHtml(format(v))}"><title>${points[i].day} · ${escapeHtml(format(v))}</title></circle>`;});if(segment.length)paths.push(segment);
+  chart.innerHTML=`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${title}，纵轴金额，横轴日期"><text x="${left}" y="15" fill="#68777f" font-size="12">金额 · ${currency}</text>${grid}${paths.map(p=>`<polyline points="${p.join(' ')}" stroke="#19775f" stroke-width="2.5" fill="none"/>`).join('')}${dots}${labels}</svg>`;
+  chart.querySelectorAll('[data-trend-day]').forEach(node=>{const select=()=>onDay(node.dataset.trendDay);node.onclick=select;node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select();}};node.onfocus=node.onmouseenter=()=>{const i=points.findIndex(p=>p.day===node.dataset.trendDay);const r=readout;if(r)r.textContent=node.dataset.trendDay+' · '+format(values[i]);};});
+}
+function holdingSeries(books,calendar,history,days){
+ const series=books.map(b=>new Map(history.filter(r=>r.account_id===b.id).map(r=>[r.day,r.amount])));
+ if(!series.length)return [];
+ return calendar.slice(-days).map(day=>{
+  const amounts=series.map(m=>m.has(day)?m.get(day):day<m.keys().next().value?0:null);
+  return {day,value:amounts.every(Number.isFinite)?Math.round(amounts.reduce((a,b)=>a+b,0)*100)/100:null};
+ }).filter(p=>series.some(m=>m.keys().next().value<=p.day));
+}
+function renderHoldingTrend(){
+ if(!investmentData||document.querySelector('[data-invest-panel="analysis"]')?.hidden!==false)return;
+ const points=holdingSeries(investmentBooks(),investmentData.calendar||[],investmentData.history||[],Number(el('investmentDays').value)||30);
+ const values=points.map(p=>p.value),latest=values.at(-1),chart=el('holdingChart'),readout=el('holdingReadout');
+ const delta=v=>Number.isFinite(latest)&&Number.isFinite(v)&&points.length>1?latest-v:null;
+ const format=v=>trendFormat(v,'CNY');
+ el('holdingMetrics').innerHTML=[['当前持仓市值',latest],['较昨日',delta(values.at(-2))],['区间变动',delta(values[0])]].map(([label,v],i)=>`<div><span>${label}</span><strong class="${i?changeClass(v):''}">${i?changeText(v):format(v)}</strong></div>`).join('');
+ if(!values.some(Number.isFinite)){chart.innerHTML='';readout.textContent='暂无可用估值，请检查持仓、报价及汇率。';return;}
+ const show=day=>{readout.textContent=day+' · '+format(points.find(p=>p.day===day).value);};
+ show(points.at(-1).day);
+ drawAmountTrend(chart,points,values,'CNY',format,'每日持仓市值',readout,show);
+ if(points.length===1)readout.textContent+=' · 首日记录，明天可查看变化';
+}
 function renderTrend(){
  if(!trendData)return;
  const currency=trendElement('trendCurrency').value,metric=trendElement('trendMetric').value,format=value=>trendFormat(value,currency),{points,detail,today,firstDay}=trendData;
@@ -611,14 +643,7 @@ function renderTrend(){
  const chart=trendElement('trendChart'),values=points.map(p=>p.totals[currency]?.[metric]),available=values.filter(Number.isFinite);
  if(!available.length){chart.innerHTML='<div class="trend-empty">'+escapeHtml(points.length?'缺少可用折算汇率，请先检查汇率管理。':'从 '+firstDay+' 开始记录，等待首个日终快照。')+'</div>';}
  else{
-  const w=Math.max(280,Math.round(chart.getBoundingClientRect?.().width||640)),h=280,left=78,right=22,top=28,bottom=37,low=Math.min(...available),high=Math.max(...available),padding=Math.max((high-low)*.14,Math.abs(high)*.005,1),min=low-padding,max=high+padding;
-  const x=i=>left+(w-left-right)*(points.length===1?.5:i/(points.length-1)),y=v=>top+(h-top-bottom)*(max-v)/(max-min);
-  let grid='',labels='',paths=[],segment=[],dots='';
-  for(let j=0;j<5;j++){const value=min+(max-min)*j/4,yy=y(value),unit=Math.max(Math.abs(min),Math.abs(max))>=1e8?1e8:Math.max(Math.abs(min),Math.abs(max))>=1e4?1e4:1,precision=Math.max(0,Math.min(5,Math.ceil(-Math.log10((max-min)/4/unit)))),label=new Intl.NumberFormat('zh-CN',{minimumFractionDigits:precision,maximumFractionDigits:precision}).format(value/unit)+(unit===1e8?'亿':unit===1e4?'万':'');grid+=`<line x1="${left}" x2="${w-right}" y1="${yy}" y2="${yy}" stroke="#e5e9ed"/><text x="${left-10}" y="${yy+4}" text-anchor="end" fill="#68777f" font-size="12">${label}</text>`;}
-  const ticks=Math.min(points.length,w<450?3:5);for(let j=0;j<ticks;j++){const i=ticks===1?0:Math.round(j*(points.length-1)/(ticks-1));labels+=`<text x="${x(i)}" y="${h-10}" text-anchor="${ticks===1?'middle':j===0?'start':j===ticks-1?'end':'middle'}" fill="#68777f" font-size="12">${escapeHtml(points[i].day.slice(5).replace('-','/'))}</text>`;}
-  values.forEach((v,i)=>{if(!Number.isFinite(v)){if(segment.length)paths.push(segment);segment=[];return;}segment.push(`${x(i)},${y(v)}`);dots+=`<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="#fff" stroke="#19775f" stroke-width="2"/><circle cx="${x(i)}" cy="${y(v)}" r="14" fill="transparent" role="button" tabindex="0" data-trend-day="${points[i].day}" aria-label="${points[i].day} ${escapeHtml(format(v))}"><title>${points[i].day} · ${escapeHtml(format(v))}</title></circle>`;});if(segment.length)paths.push(segment);
-  chart.innerHTML=`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="日终资产趋势，纵轴金额，横轴日期"><text x="${left}" y="15" fill="#68777f" font-size="12">金额 · ${currency}</text>${grid}${paths.map(p=>`<polyline points="${p.join(' ')}" stroke="#19775f" stroke-width="2.5" fill="none"/>`).join('')}${dots}${labels}</svg>`;
-  chart.querySelectorAll('[data-trend-day]').forEach(node=>{const select=()=>loadTrend(node.dataset.trendDay);node.onclick=select;node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select();}};node.onfocus=node.onmouseenter=()=>{const i=points.findIndex(p=>p.day===node.dataset.trendDay);const r=trendElement('trendReadout');if(r)r.textContent=node.dataset.trendDay+' · '+format(values[i]);};});
+  drawAmountTrend(chart,points,values,currency,format,'日终资产趋势',trendElement('trendReadout'),day=>loadTrend(day));
  }
  const panel=trendElement('trendDetail');if(!detail){panel.textContent='';return;}
  const change=points.find(p=>p.day===detail.day)?.changes?.[currency]?.[metric],invert=metric==='liabilities',usd=detail.fx?.rates.USD;
@@ -651,20 +676,24 @@ function renderCashflowChart(report){
 let investmentData=null,investmentRequest=0,investmentRequestId=null,investmentBusy=false;
 const investmentTypes={adjustment:'持仓修正',opening:'期初持仓',buy:'买入',sell:'卖出',cash_opening:'期初现金',deposit:'入金',withdraw:'出金'};
 function investmentBooks(){const id=Number(el('investmentAccount').value);return (investmentData?.books||[]).filter(b=>!id||b.id===id);}
-function investmentTab(name){document.querySelectorAll('[data-invest-tab]').forEach(b=>b.classList.toggle('active',b.dataset.investTab===name));document.querySelectorAll('[data-invest-panel]').forEach(p=>p.hidden=p.dataset.investPanel!==name);}
+function investmentTab(name){document.querySelectorAll('[data-invest-tab]').forEach(b=>b.classList.toggle('active',b.dataset.investTab===name));document.querySelectorAll('[data-invest-panel]').forEach(p=>p.hidden=p.dataset.investPanel!==name);if(name==='analysis')renderHoldingTrend();}
 async function loadInvestments(){
  const request=++investmentRequest;try{
   const result=await api('/app/fm/api/investments');if(request!==investmentRequest)return;
   investmentData=result;const select=el('investmentAccount'),prior=select.value;select.innerHTML='<option value="">全部账户</option>'+result.books.map(b=>`<option value="${b.id}">${escapeHtml(b.name)}</option>`).join('');select.value=result.books.some(b=>String(b.id)===prior)?prior:result.books.length===1?String(result.books[0].id):'';renderInvestments();
  }catch(e){if(request===investmentRequest)el('investmentStatus').textContent='投资数据加载失败：'+e.message;}
 }
+function investmentQuoteText(p){
+ const digits=p.market==='CN'&&/^(15|5)/.test(p.symbol)?3:2;
+ return new Intl.NumberFormat('zh-CN',{style:'currency',currency:p.currency,minimumFractionDigits:digits,maximumFractionDigits:Math.max(digits,p.currency==='USD'?4:3)}).format(p.price);
+}
 function renderInvestments(){
  if(!investmentData)return;const books=investmentBooks(),complete=books.every(b=>b.complete),sum=k=>books.reduce((n,b)=>n+(b[k]||0),0),positions=books.flatMap(b=>b.positions.map(p=>({...p,bookId:b.id,bookName:b.name}))),held=positions.filter(p=>p.quantity>0);
  const status=[books.length?`已读取 ${books.length} 个账户；数据保存在服务器。`:'先新建投资账户，或关联现有股票资产，避免重复统计。',investmentData.providerConfigured?`每日北京时间 08:00 后更新前一天及之前最近交易日收盘价，休市沿用最近收盘价；来源：${investmentData.quoteProvider||'行情服务'}。`:'尚未更新：未配置自动行情；保留原报价，录入价格只作参考。',...books.filter(b=>!b.complete).map(b=>b.name+' 缺少 '+b.missing.join('、')+'；保留资产总览上次估值。'),...(books.some(b=>b.fx.stale)?['汇率未同步或已过期，请检查汇率管理。']:[]),investmentData.latestJob?.message||''];el('investmentStatus').textContent=status.filter(Boolean).join('\n');
  for(const [id,key] of [['investmentNet','netValueCny'],['investmentUnrealized','unrealizedCny'],['investmentRealized','realizedCny']]){const n=complete?sum(key):null;el(id).textContent=n===null?'—':id==='investmentNet'?money.format(n):changeText(n);el(id).className=id==='investmentNet'?'':changeClass(n);}
- const total=complete?sum('netValueCny'):0,allocation=held.slice().sort((a,b)=>(b.marketValueCny||0)-(a.marketValueCny||0)).map(p=>{const percentage=total>0&&p.marketValueCny!==null?p.marketValueCny/total*100:null;return `<div class="investment-bar-row"><span>${escapeHtml(p.name)}</span><div class="investment-bar"><span style="width:${Math.min(100,percentage||0)}%"></span></div><span class="num">${percentage===null?'—':percentage.toFixed(1)+'%'}</span></div>`;}).join('');renderInvestmentPie(books);el('investmentRisk').innerHTML=allocation||'<p class="empty-state">暂无持仓数据</p>';
+ const total=complete?sum('netValueCny'):0,allocation=held.slice().sort((a,b)=>(b.marketValueCny||0)-(a.marketValueCny||0)).map(p=>{const percentage=total>0&&p.marketValueCny!==null?p.marketValueCny/total*100:null;return `<div class="investment-bar-row"><span>${escapeHtml(p.name)}</span><div class="investment-bar"><span style="width:${Math.min(100,percentage||0)}%"></span></div><span class="num">${percentage===null?'—':percentage.toFixed(1)+'%'}</span></div>`;}).join('');renderInvestmentPie(books);renderHoldingTrend();el('investmentRisk').innerHTML=allocation||'<p class="empty-state">暂无持仓数据</p>';
  el('investmentCash').innerHTML=books.map(b=>`<p class="investment-small">${escapeHtml(b.name)}</p>${Object.entries(b.cash).map(([c,v])=>`<div class="investment-cash-row"><span>${c}</span><span>${txMoney(v,c)}</span></div>`).join('')}`).join('')||'<p class="empty-state">尚未建立账户</p>';
- const rows=document.querySelector('#investmentHoldings tbody');rows.innerHTML=held.map(p=>`<tr><td>${escapeHtml(p.name)}<br><small>${escapeHtml(p.symbol)} · ${escapeHtml(p.exchange)}<br>${escapeHtml(p.bookName)}</small></td><td>${p.quantity.toLocaleString('zh-CN',{maximumFractionDigits:6})}</td><td>${txMoney(p.averageCost,p.currency)} / ${p.price===null?'—':txMoney(p.price,p.currency)}<br><small>${escapeHtml(p.quoteSource||'暂无报价')}<br>${escapeHtml(p.quoteDate||'')}</small></td><td class="num">${p.marketValueCny===null?'—':money.format(p.marketValueCny)}<br><span class="${changeClass(p.unrealizedCny)}">${changeText(p.unrealizedCny)}</span></td><td><div class="investment-quote"><button class="btn" data-invest-edit="${p.id}" data-book="${p.bookId}">编辑</button><button class="btn" data-invest-buy="${p.id}" data-book="${p.bookId}">买</button><button class="btn" data-invest-sell="${p.id}" data-book="${p.bookId}">卖</button><button class="btn" data-invest-quote="${p.id}">报价</button></div></td></tr>`).join('')||'<tr><td colspan="5" class="empty-state">暂无持仓，请添加期初股票或记录买入</td></tr>';
+ const rows=document.querySelector('#investmentHoldings tbody');rows.innerHTML=held.map(p=>`<tr><td>${escapeHtml(p.name)}<br><small>${escapeHtml(p.symbol)} · ${escapeHtml(p.exchange)}<br>${escapeHtml(p.bookName)}</small></td><td>${p.quantity.toLocaleString('zh-CN',{maximumFractionDigits:6})}</td><td>${txMoney(p.averageCost,p.currency)} / ${p.price===null?'—':investmentQuoteText(p)}<br><small>${escapeHtml(p.quoteSource||'暂无报价')}<br>${escapeHtml(p.quoteDate||'')}</small></td><td class="num">${p.marketValueCny===null?'—':money.format(p.marketValueCny)}<br><span class="${changeClass(p.unrealizedCny)}">${changeText(p.unrealizedCny)}</span></td><td><div class="investment-quote"><button class="btn" data-invest-edit="${p.id}" data-book="${p.bookId}">编辑</button><button class="btn" data-invest-buy="${p.id}" data-book="${p.bookId}">买</button><button class="btn" data-invest-sell="${p.id}" data-book="${p.bookId}">卖</button><button class="btn" data-invest-quote="${p.id}">报价</button></div></td></tr>`).join('')||'<tr><td colspan="5" class="empty-state">暂无持仓，请添加期初股票或记录买入</td></tr>';
  document.querySelectorAll('[data-invest-edit]').forEach(b=>b.onclick=()=>openInvestmentEdit(positions.find(p=>p.id===Number(b.dataset.investEdit)&&p.bookId===Number(b.dataset.book))));
  document.querySelectorAll('[data-invest-buy],[data-invest-sell]').forEach(b=>b.onclick=()=>{el('investmentAccount').value=b.dataset.book;const id=Number(b.dataset.investBuy||b.dataset.investSell),p=positions.find(p=>p.id===id&&p.bookId===Number(b.dataset.book));openInvestmentEvent(b.dataset.investBuy?'buy':'sell',p);});document.querySelectorAll('[data-invest-quote]').forEach(b=>b.onclick=()=>openInvestmentQuote(positions.find(p=>p.id===Number(b.dataset.investQuote))));
  const events=books.flatMap(b=>b.events.map((e,i)=>({...e,bookName:b.name,last:i===b.events.length-1,security:b.positions.find(p=>p.id===e.security_id)}))).sort((a,b)=>b.day.localeCompare(a.day)||b.id-a.id);
@@ -696,12 +725,26 @@ function openInvestmentQuote(p){
  el('investmentQuoteForm').onsubmit=async e=>{e.preventDefault();if(investmentBusy)return;investmentBusy=true;el('investmentQuoteSave').disabled=true;try{const date=new Date(el('investmentQuoteTime').value);if(!Number.isFinite(+date))throw Error('请填写有效时间');await api('/app/fm/api/investments/quotes',{method:'PUT',body:JSON.stringify({securityId:p.id,price:Number(el('investmentQuotePrice').value),quotedAt:date.toISOString()})});panel.remove();await refreshInvestments();showToast('参考报价已更新；启用每日同步后将使用交易日收盘价，数量和现金不变');}catch(e){if(el('investmentQuoteError'))el('investmentQuoteError').textContent=e.message;else showToast(e.message);}finally{investmentBusy=false;if(el('investmentQuoteSave'))el('investmentQuoteSave').disabled=false;}};
 }
 function bindInvestments(){
+ el('investmentDays').onchange=renderHoldingTrend;
+ window.addEventListener('resize',()=>{if(document.querySelector('[data-invest-panel="analysis"]')?.hidden===false)renderHoldingTrend();});
  document.querySelectorAll('[data-invest-tab]').forEach(b=>b.onclick=()=>investmentTab(b.dataset.investTab));el('investmentAccount').onchange=()=>{el('investmentEventPanel').hidden=true;for(const id of ['investmentQuotePanel','investmentEditPanel']){const panel=el(id);if(panel)panel.remove();}renderInvestments();};
  el('investmentCreate').onclick=()=>{el('investmentCreatePanel').hidden=false;el('investmentEventPanel').hidden=true;el('investmentExisting').innerHTML='<option value="">创建新账户</option>'+state.accounts.filter(a=>a.kind==='asset'&&!a.investment_linked).map(a=>`<option value="${a.id}">${escapeHtml(a.name)} · ${money.format(a.value_cny)}</option>`).join('');el('investmentReplace').checked=false;el('investmentCreateError').textContent='';};
  el('investmentCreateClose').onclick=()=>el('investmentCreatePanel').hidden=true;el('investmentEventClose').onclick=()=>el('investmentEventPanel').hidden=true;el('investmentOpening').onclick=()=>openInvestmentEvent('opening');el('investmentTrade').onclick=()=>openInvestmentEvent('buy');el('investmentEventType').onchange=investmentEventFields;el('investmentEventForm').onsubmit=saveInvestmentEvent;
  el('investmentEventForm').addEventListener('input',()=>{investmentRequestId=crypto.randomUUID();});
  el('investmentCreateForm').onsubmit=async e=>{e.preventDefault();if(investmentBusy)return;investmentBusy=true;el('investmentCreateSave').disabled=true;try{const r=await api('/app/fm/api/investments/accounts',{method:'POST',body:JSON.stringify({name:el('investmentName').value.trim(),existingAccountId:el('investmentExisting').value?Number(el('investmentExisting').value):null,confirmReplace:el('investmentReplace').checked})});el('investmentCreatePanel').hidden=true;await refreshInvestments();el('investmentAccount').value=String(r.id);renderInvestments();openInvestmentEvent('cash_opening');showToast('账户已建立，请核对期初现金和股票');}catch(e){el('investmentCreateError').textContent=e.message;}finally{investmentBusy=false;el('investmentCreateSave').disabled=false;}};
- el('investmentRefresh').onclick=async()=>{if(investmentBusy)return;investmentBusy=true;el('investmentRefresh').disabled=true;try{const r=await api('/app/fm/api/investments/quotes/refresh',{method:'POST'});await refreshInvestments();showToast(r.message);}catch(e){showToast(e.message);}finally{investmentBusy=false;el('investmentRefresh').disabled=false;}};
+ const button=el('investmentRefresh');
+ button.title='更新全部账户截至昨天的最近交易日收盘价';
+ button.onclick=async()=>{
+  if(investmentBusy)return;
+  investmentBusy=true;button.disabled=true;button.textContent='正在获取收盘价…';
+  try{
+   const r=await api('/app/fm/api/investments/quotes/refresh',{method:'POST'});
+   await loadInvestments();
+   showToast(r.message);
+   await Promise.allSettled([loadAccounts(),loadSummary(),loadTrend(),...(el('reportsView').classList.contains('active')?[loadAssetAnalysis()]:[])]);
+  }catch(e){el('investmentStatus').textContent='行情尚未更新：'+e.message;showToast(e.message);}
+  finally{investmentBusy=false;button.disabled=false;button.textContent='刷新行情';}
+ };
 }
 
 function investmentPieData(books){
