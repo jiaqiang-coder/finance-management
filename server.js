@@ -583,9 +583,18 @@ db.exec(`
  CREATE TABLE IF NOT EXISTS investment_securities(id INTEGER PRIMARY KEY,market TEXT NOT NULL,symbol TEXT NOT NULL,name TEXT NOT NULL,currency TEXT NOT NULL,exchange TEXT NOT NULL,UNIQUE(market,symbol,exchange));
  CREATE TABLE IF NOT EXISTS investment_events(id INTEGER PRIMARY KEY,account_id INTEGER NOT NULL REFERENCES investment_books(account_id),security_id INTEGER REFERENCES investment_securities(id),type TEXT NOT NULL,day TEXT NOT NULL,quantity REAL NOT NULL DEFAULT 0,price REAL NOT NULL DEFAULT 0,fee REAL NOT NULL DEFAULT 0,currency TEXT NOT NULL,amount REAL NOT NULL DEFAULT 0,request_id TEXT NOT NULL UNIQUE,request_body TEXT NOT NULL,voided INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
  CREATE TABLE IF NOT EXISTS investment_quotes(security_id INTEGER PRIMARY KEY REFERENCES investment_securities(id),price REAL NOT NULL,quoted_at TEXT NOT NULL,source TEXT NOT NULL,received_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS investment_values(day TEXT NOT NULL,account_id INTEGER NOT NULL,amount REAL,PRIMARY KEY(day,account_id));
  CREATE TABLE IF NOT EXISTS investment_daily_sync(day TEXT PRIMARY KEY,status TEXT NOT NULL,attempts INTEGER NOT NULL,attempted_ms INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS investment_quote_jobs(id INTEGER PRIMARY KEY,attempted_at TEXT NOT NULL,updated INTEGER NOT NULL,message TEXT NOT NULL);
 `);
+// Keep the original security id, trades, quote, and immutable request audit trail.
+const legacyFundFingerprint='602f5c05fc69aca6e7443340a5225da4ebbb98c467e1e1b868d3042e76879af4';
+for(const row of db.prepare("SELECT id,market,exchange,symbol,name FROM investment_securities WHERE market='CN' AND exchange='SSE' AND length(symbol)=5").all()){
+ const fingerprint=crypto.createHash('sha256').update([row.market,row.exchange,row.symbol,row.name.trim().toUpperCase()].join('|')).digest('hex');
+ if(fingerprint!==legacyFundFingerprint)continue;
+ db.prepare(`UPDATE investment_securities SET symbol='563360',name='A500ETF华泰柏瑞'
+  WHERE id=? AND NOT EXISTS (SELECT 1 FROM investment_securities WHERE market='CN' AND symbol='563360')`).run(row.id);
+}
 const invRound=n=>Math.round((n+Number.EPSILON)*100)/100;
 const invPrecision=n=>Math.round(n*1e8)/1e8;
 const invMarkets={US:{currency:'USD',exchanges:['NASDAQ','NYSE','AMEX']},HK:{currency:'HKD',exchanges:['HKEX']},CN:{currency:'CNY',exchanges:['SSE','SZSE']}};
@@ -596,7 +605,7 @@ function invReplay(accountId){
  const events=db.prepare('SELECT * FROM investment_events WHERE account_id=? AND voided=0 ORDER BY day,id').all(accountId),positions=new Map(),cash={CNY:0,USD:0,HKD:0},realized={CNY:0,USD:0,HKD:0},fees={CNY:0,USD:0,HKD:0};
  for(const e of events){
   const c=e.currency;
-  if(['cash_opening','deposit','withdraw'].includes(e.type)){cash[c]=invRound(cash[c]+(e.type==='withdraw'?-e.amount:e.amount));if(cash[c]<0)invError(c+'现金不足');continue;}
+  if(['cash_opening','deposit','withdraw','cash_adjustment'].includes(e.type)){cash[c]=invRound(cash[c]+(e.type==='withdraw'?-e.amount:e.amount));if(cash[c]<0)invError(c+'现金不足');continue;}
   const p=positions.get(e.security_id)||{security_id:e.security_id,quantity:0,cost:0,realized:0,fees:0};
   if(e.type==='adjustment'){
    p.quantity=e.quantity;p.cost=invPrecision(e.quantity*e.price);p.display_name=JSON.parse(e.request_body).name;
@@ -633,16 +642,39 @@ function invValuation(accountId){
  return {accountId,positions,cash:book.cash,realized:book.realized,fees:book.fees,events:book.events,fx,complete:missing.size===0,missing:[...missing],netValueCny:missing.size?null:invRound(marketValue+cashValue),cashValueCny:missing.size?null:invRound(cashValue),unrealizedCny:missing.size?null:invRound(unrealized),realizedCny:missing.size?null:invRound(realized)};
 }
 function invSync(accountId,strict=false){
- const v=invValuation(accountId);if(!v.complete){if(strict)invError('缺少 '+v.missing.join('、')+'，请先在汇率页面同步或维护报价');return v;}
+ const v=invValuation(accountId);
+ const held=v.positions.filter(p=>p.quantity>0);
+ const amount=held.some(p=>p.marketValueCny===null)?null:invRound(held.reduce((sum,p)=>sum+p.marketValueCny,0));
+ db.prepare(`INSERT INTO investment_values VALUES(?,?,?) ON CONFLICT(day,account_id)
+ DO UPDATE SET amount=excluded.amount WHERE amount IS NOT excluded.amount`).run(shanghaiDay(),accountId,amount);
+ if(!v.complete){if(strict)invError('缺少 '+v.missing.join('、')+'，请先在汇率页面同步或维护报价');return v;}
  // Linked account is CNY reporting only; existing manual account must be explicitly converted.
  db.prepare("UPDATE accounts SET currency='CNY',original_value=?,value_cny=?,fx_mode='manual',fx_rate=1,update_method='持仓计算',updated_at=CURRENT_TIMESTAMP WHERE id=? AND value_cny IS NOT ?").run(v.netValueCny,v.netValueCny,accountId,v.netValueCny);
  return v;
 }
 function invSyncAll(){for(const b of db.prepare('SELECT account_id FROM investment_books').all())invSync(b.account_id);}
+// Keep the last observed valuation for each Beijing calendar day, including non-trading days.
+let invRecordedDay;
+function invRecordDay(){
+ const today=shanghaiDay();
+ if(today===invRecordedDay)return;
+ try{invAtomic(invSyncAll);invRecordedDay=today;}catch{console.error('持仓日估值记录失败');}
+}
+invRecordDay();
+setInterval(invRecordDay,60000).unref();
 function invBookVersion(accountId){const v=db.prepare('SELECT MAX(id) AS latest,COALESCE(SUM(voided),0) AS voidCount FROM investment_events WHERE account_id=?').get(accountId);return `${v.latest||0}:${v.voidCount}`;}
 function invOverview(){
  const books=db.prepare('SELECT a.id,a.name FROM investment_books b JOIN accounts a ON a.id=b.account_id ORDER BY a.id').all().map(a=>({...invValuation(a.id),id:a.id,name:a.name,version:invBookVersion(a.id)}));
- return {books,providerConfigured:Boolean(process.env.HENGZI_MARKET_API_KEY),quoteSchedule:'每天北京时间 10:00 后同步前一天及之前最近交易日的收盘价；休市沿用最近收盘价',latestJob:db.prepare('SELECT * FROM investment_quote_jobs ORDER BY id DESC LIMIT 1').get()||null};
+ for(const book of books){
+  const names=new Map(book.positions.map(p=>[p.id,p.name]));
+  for(const e of book.events)if(e.security_id)e.securityName=names.get(e.security_id);
+  book.positions=book.positions.filter(p=>p.quantity>0);
+ }
+ const today=shanghaiDay();
+ const history=db.prepare('SELECT day,account_id,amount FROM investment_values WHERE day BETWEEN ? AND ? ORDER BY day').all(changeDay(today,-89),today);
+ const days=history.length?Math.round((dayStart(today)-dayStart(history[0].day))/DAY_MS)+1:0;
+ const calendar=Array.from({length:days},(_,i)=>changeDay(today,i+1-days));
+ return {books,calendar,history,providerConfigured:true,quoteProvider:process.env.HENGZI_MARKET_API_KEY?'Twelve Data / Yahoo 财经 / 新浪财经':'Yahoo 财经 / 新浪财经',quoteSchedule:'每天北京时间 08:00 后同步前一天及之前最近交易日的收盘价；休市沿用最近收盘价',latestJob:db.prepare('SELECT * FROM investment_quote_jobs ORDER BY id DESC LIMIT 1').get()||null};
 }
 function invAtomic(fn){db.exec('BEGIN IMMEDIATE');try{const r=fn();db.exec('COMMIT');return r;}catch(e){db.exec('ROLLBACK');throw e;}}
 function invSaveEvent(accountId,b){
@@ -650,11 +682,18 @@ function invSaveEvent(accountId,b){
  if(typeof b.requestId!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(b.requestId))invError('缺少有效请求编号，请刷新后重试');
  const requestBody=JSON.stringify(b),existing=db.prepare('SELECT id,account_id,request_body,voided FROM investment_events WHERE request_id=?').get(b.requestId);
  if(existing){if(existing.voided)invError('这笔记录已撤销，请用新请求重新录入',409);if(existing.account_id!==accountId||existing.request_body!==requestBody)invError('请求编号已用于另一笔记录',409);return {id:existing.id,repeated:true};}
- if(!['opening','buy','sell','adjustment','cash_opening','deposit','withdraw'].includes(b.type)||!validTxDay(b.day)||b.day>shanghaiDay())invError('记录类型或日期无效，不能录入未来成交');
+ if(!['opening','buy','sell','adjustment','cash_opening','deposit','withdraw','cash_adjustment'].includes(b.type)||!validTxDay(b.day)||b.day>shanghaiDay())invError('记录类型或日期无效，不能录入未来成交');
  const latest=db.prepare('SELECT day FROM investment_events WHERE account_id=? AND voided=0 ORDER BY day DESC,id DESC LIMIT 1').get(accountId);
  if(latest&&b.day<latest.day)invError('请按日期顺序录入；补录旧记录前先撤销后续记录');
  let currency=b.currency,security=null,quantity=0,price=0,fee=0,amount=0;
- if(['cash_opening','deposit','withdraw'].includes(b.type)){
+ if(b.type==='cash_adjustment'){
+  if(b.day!==shanghaiDay()||!txCurrencies.includes(currency))invError('请核对日期和币种');
+  if(b.expectedVersion!==invBookVersion(accountId))invError('账户记录已变化，请刷新后重新核对余额',409);
+  const balance=invNumber(b.balance,'现金余额');
+  if(invRound(balance)!==balance)invError('余额最多两位小数');
+  amount=invRound(balance-invReplay(accountId).cash[currency]);
+  if(!amount)invError('现金余额没有变化');
+ }else if(['cash_opening','deposit','withdraw'].includes(b.type)){
   if(!txCurrencies.includes(currency))invError('币种无效');amount=invRound(invNumber(b.amount,'现金金额',true));if(!amount)invError('现金金额至少 0.01');
   if(b.type==='cash_opening'&&db.prepare("SELECT id FROM investment_events WHERE account_id=? AND currency=? AND voided=0 AND type!='opening' LIMIT 1").get(accountId,currency))invError('该币种已有记录，后续资金请使用入金或出金');
  }else{
@@ -676,30 +715,120 @@ function invSaveEvent(accountId,b){
  const row=db.prepare('INSERT INTO investment_events(account_id,security_id,type,day,quantity,price,fee,currency,amount,request_id,request_body) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(accountId,security?.id??null,b.type,b.day,quantity,price,fee,currency,amount,b.requestId,requestBody);
  invSync(accountId,true);return {id:Number(row.lastInsertRowid)};
 }
-let invQuotePending=null,invLastAttempt=0;
-async function invRefreshQuotes(){
- const key=process.env.HENGZI_MARKET_API_KEY;if(!key)invError('尚未更新：未配置行情服务。请在服务器设置 HENGZI_MARKET_API_KEY；保留上次价格，可维护参考报价',503);
- if(invQuotePending)return invQuotePending;if(Date.now()-invLastAttempt<60000)invError('行情刚刷新过，请一分钟后重试',429);invLastAttempt=Date.now();
- invQuotePending=(async()=>{let updated=0;const errors=[];
-  const securities=db.prepare('SELECT DISTINCT s.* FROM investment_securities s JOIN investment_events e ON e.security_id=s.id WHERE e.voided=0').all();
-  for(const s of securities){try{
-   const targetDay=changeDay(shanghaiDay(),-1);
+// Public website daily bars, not an exchange feed or a contracted API.
+function invYahooInstrument(s){
+ const exchange=s.market==='US'?['NMS','NGM','NCM','NYQ','ASE','PCX','BTS']:{SSE:['SHH'],SZSE:['SHZ'],HKEX:['HKG']}[s.exchange];
+ if(!exchange)throw Error('不支持的交易所');
+ let symbol=s.symbol;
+ if(s.market==='CN'){if(!/^\d{6}$/.test(symbol))throw Error('A股代码须为6位数字');symbol+=s.exchange==='SSE'?'.SS':'.SZ';}
+ else if(s.market==='HK'){if(!/^\d{1,5}$/.test(symbol)||Number(symbol)<=0)throw Error('港股代码无效');symbol=String(Number(symbol)).padStart(4,'0')+'.HK';}
+ else if(s.market==='US'){if(!/^[A-Z][A-Z0-9.-]{0,23}$/.test(symbol))throw Error('美股代码无效');symbol=symbol.replace(/\./g,'-');}
+ else throw Error('不支持的市场');
+ return {symbol,exchange,timezone:s.market==='US'?'America/New_York':s.market==='HK'?'Asia/Hong_Kong':'Asia/Shanghai'};
+}
+async function invYahooClose(s,targetDay){
+ const instrument=invYahooInstrument(s),u=new URL('https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(instrument.symbol));u.search=new URLSearchParams({range:'3mo',interval:'1d',includePrePost:'false'});
+ const response=await fetch(u,{headers:{'User-Agent':'Hengzi/0.4 personal-finance'},signal:AbortSignal.timeout(7000)}),q=await response.json(),data=q.chart?.result?.[0],meta=data?.meta;
+ if(!response.ok||q.chart?.error||meta?.symbol!==instrument.symbol||meta?.currency!==s.currency||!instrument.exchange.includes(meta?.exchangeName)||!Array.isArray(data?.timestamp))throw Error('日线未通过证券、市场或币种校验');
+ const closes=data.indicators?.quote?.[0]?.close,values=data.timestamp.map((stamp,i)=>({datetime:new Date(stamp*1000).toLocaleDateString('sv-SE',{timeZone:instrument.timezone}),close:closes?.[i]}));
+ const bar=values.filter(b=>validTxDay(b.datetime)&&b.datetime<=targetDay&&typeof b.close==='number'&&Number.isFinite(b.close)&&b.close>0&&b.close<=1e10).sort((a,b)=>b.datetime.localeCompare(a.datetime))[0];
+ if(!bar)throw Error('没有目标日及之前的有效收盘价');
+ return {...bar,source:'Yahoo 财经日收盘价（交易所当地交易日）'};
+}
+function invMarketSecurity(s){
+ if(s.market!=='CN')return s;
+ if(!/^\d{6}$/.test(s.symbol))throw Error('请核对六位代码');
+ // Normalize only unambiguous stock and ETF prefixes for lookup, never edit the book.
+ if(/^(000|001|002|003|300|301|15)/.test(s.symbol))return {...s,exchange:'SZSE'};
+ if(/^(600|601|603|605|688|5)/.test(s.symbol))return {...s,exchange:'SSE'};
+ return s;
+}
+async function invSinaClose(s,target){
+ const code=(s.exchange==='SSE'?'sh':'sz')+s.symbol;
+ const u=new URL('https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData');
+ u.search=new URLSearchParams({symbol:code,scale:'240',ma:'no',datalen:'10'});
+ const res=await fetch(u,{signal:AbortSignal.timeout(4500)});
+ if(!res.ok)throw Error('无日线');
+ const rows=await res.json();
+ const bar=rows.filter(r=>validTxDay(r.day)&&r.day<=target&&Number(r.close)>0&&Number(r.close)<=1e10&&Number(r.low)<=Number(r.close)&&Number(r.high)>=Number(r.close)).sort((a,b)=>b.day.localeCompare(a.day))[0];
+ if(!bar)throw Error('无收盘价');
+ return {datetime:bar.day,close:Number(bar.close),source:'新浪财经日收盘价'};
+}
+async function invTwelveClose(s,targetDay,key){
    const u=new URL('https://api.twelvedata.com/time_series');u.search=new URLSearchParams({symbol:s.symbol,exchange:s.exchange,apikey:key,interval:'1day',end_date:targetDay+' 23:59:59',outputsize:'5',order:'desc',adjust:'none'});
-   const response=await fetch(u,{signal:AbortSignal.timeout(10000)}),q=await response.json(),meta=q.meta;
+   const response=await fetch(u,{signal:AbortSignal.timeout(6000)}),q=await response.json(),meta=q.meta;
    if(!response.ok||q.status==='error'||meta?.currency!==s.currency||meta?.exchange!==s.exchange||String(meta?.symbol).toUpperCase()!==s.symbol||!Array.isArray(q.values))throw Error('日线未通过证券或币种校验');
    const bar=q.values.filter(b=>validTxDay(b.datetime)&&b.datetime<=targetDay&&Number.isFinite(Number(b.close))&&Number(b.close)>0).sort((a,b)=>b.datetime.localeCompare(a.datetime))[0];
    if(!bar)throw Error('没有目标日及之前的有效收盘价');
-   const price=Number(bar.close),prior=db.prepare('SELECT * FROM investment_quotes WHERE security_id=?').get(s.id);
-   if(prior?.source.startsWith('Twelve Data 日收盘价')&&bar.datetime<prior.quoted_at.slice(0,10))throw Error('较旧收盘价已忽略');
-   db.prepare('INSERT INTO investment_quotes VALUES (?,?,?,?,?) ON CONFLICT(security_id) DO UPDATE SET price=excluded.price,quoted_at=excluded.quoted_at,source=excluded.source,received_at=excluded.received_at').run(s.id,price,bar.datetime,'Twelve Data 日收盘价（交易所当地交易日）',new Date().toISOString());updated++;
-  }catch{errors.push(s.symbol+'：尚未更新（抓取失败），保留旧价格及原报价日期');}}
-  invAtomic(invSyncAll);const message=errors.join('；')||(securities.length?'报价已更新':'暂无证券需要更新');db.prepare('INSERT INTO investment_quote_jobs(attempted_at,updated,message) VALUES (?,?,?)').run(new Date().toISOString(),updated,message);return {updated,message,failed:errors.length};
- })().finally(()=>{invQuotePending=null;});return invQuotePending;
+ return {...bar,source:'Twelve Data 日收盘价（交易所当地交易日）'};
+}
+async function invLatestClose(s,target,key){
+ let best;
+ const sources=key?[invTwelveClose,invYahooClose]:[invYahooClose];
+ if(s.market==='CN'&&s.currency==='CNY')sources.push(invSinaClose);
+ for(const source of sources){
+  try{
+   const bar=await source(s,target,key);
+   if(Number(bar.close)>0&&Number(bar.close)<=1e10&&(!best||bar.datetime>best.datetime))best=bar;
+   if(best?.datetime===target)break;
+  }catch{/* Try the next provider without logging credentials or response bodies. */}
+ }
+ if(!best||best.datetime<changeDay(target,-14))throw Error('无近期日线');
+ return best;
+}
+let invQuotePending=null,invLastAttempt=0;
+async function invRefreshQuotes(){
+ if(invQuotePending)return invQuotePending;
+ if(Date.now()-invLastAttempt<60000)invError('行情刚刷新过，请一分钟后重试',429);
+ invLastAttempt=Date.now();
+ invQuotePending=(async()=>{
+  const key=process.env.HENGZI_MARKET_API_KEY,now=Date.now(),target=changeDay(shanghaiDay(now),-1);
+  const ny=new Date(now).toLocaleDateString('sv-SE',{timeZone:'America/New_York'});
+  const clock=new Date(now).toLocaleTimeString('en-GB',{timeZone:'America/New_York',hour12:false});
+  const usTarget=ny===target&&clock<'16:00:00'?changeDay(ny,-1):target;
+  const heldIds=new Set(db.prepare('SELECT account_id FROM investment_books').all().flatMap(b=>invReplay(b.account_id).positions.filter(p=>p.quantity>0).map(p=>p.security_id)));
+  const securities=db.prepare('SELECT * FROM investment_securities').all().filter(s=>heldIds.has(s.id));
+  const quotes=db.prepare('SELECT * FROM investment_quotes WHERE security_id=?');
+  const tasks=new Map(),errors=[],results=[];
+  let index=0;
+  async function worker(){
+   while(index<securities.length){
+    const raw=securities[index++];
+    try{
+     const s=invMarketSecurity(raw),prior=quotes.get(s.id);
+     const token=[s.market,s.symbol,s.currency,s.exchange].join('/');
+     if(!tasks.has(token))tasks.set(token,invLatestClose(s,s.market==='US'?usTarget:target,key));
+     const bar=await tasks.get(token);
+     results.push({s,prior,bar});
+    }catch{errors.push(raw.symbol+(raw.market==='CN'&&!/^\d{6}$/.test(raw.symbol)?'（请核对六位代码）':''));}
+   }
+  }
+  await Promise.all(Array.from({length:Math.min(6,securities.length)},worker));
+  return invAtomic(()=>{
+   const save=db.prepare('INSERT INTO investment_quotes VALUES (?,?,?,?,?) ON CONFLICT(security_id) DO UPDATE SET price=excluded.price,quoted_at=excluded.quoted_at,source=excluded.source,received_at=excluded.received_at');
+   let updated=0;
+   for(const {s,prior,bar} of results){
+    if(quotes.get(s.id)?.received_at!==prior?.received_at||
+       (prior?.source.includes('日收盘价')&&bar.datetime<prior.quoted_at.slice(0,10))||
+       (prior?.source.includes('手动')&&changeDay(bar.datetime,3)<prior.quoted_at.slice(0,10))){
+     errors.push(s.symbol);continue;
+    }
+    const price=Number(Number(bar.close).toPrecision(7));
+    save.run(s.id,price,bar.datetime,bar.source,new Date().toISOString());
+    updated++;
+   }
+   invSyncAll();
+   const message=securities.length?'已更新 '+updated+' / '+securities.length+' 只证券的收盘价'+(errors.length?'；尚未更新：'+errors.join('、')+'，保留原报价和日期。':'。'):'暂无证券需要更新';
+   db.prepare('INSERT INTO investment_quote_jobs(attempted_at,updated,message) VALUES (?,?,?)').run(new Date().toISOString(),updated,message);
+   return {updated,message,failed:errors.length};
+  });
+ })().finally(()=>{invQuotePending=null;});
+ return invQuotePending;
 }
 async function invDailyQuotes(now=Date.now()){
- if(!process.env.HENGZI_MARKET_API_KEY||!db.prepare('SELECT id FROM investment_events WHERE security_id IS NOT NULL AND voided=0 LIMIT 1').get())return;
+ if(!db.prepare('SELECT id FROM investment_events WHERE security_id IS NOT NULL AND voided=0 LIMIT 1').get())return;
  const day=shanghaiDay(now),clock=new Date(now).toLocaleTimeString('en-GB',{timeZone:'Asia/Shanghai',hour12:false});
- if(clock<'10:00:00')return;
+ if(clock<'08:00:00')return;
  const job=db.prepare('SELECT * FROM investment_daily_sync WHERE day=?').get(day);
  if(job&&(job.status==='success'||job.attempts>=3||now-job.attempted_ms<3600000))return;
  db.prepare("INSERT INTO investment_daily_sync VALUES (?,'running',1,?) ON CONFLICT(day) DO UPDATE SET status='running',attempts=attempts+1,attempted_ms=excluded.attempted_ms").run(day,now);
@@ -720,7 +849,7 @@ async function investmentApi(req,res,pathname){
      if(db.prepare('SELECT account_id FROM investment_books WHERE account_id=?').get(a.id))invError('账户已关联');id=a.id;
      db.prepare("UPDATE accounts SET name=?,category='股票投资',currency='CNY',fx_mode='manual',value_cny=0,original_value=0,update_method='持仓计算' WHERE id=?").run(name,id);
     }else{id=Number(db.prepare("INSERT INTO accounts(name,kind,category,currency,value_cny,original_value,update_method) VALUES (?,'asset','股票投资','CNY',0,0,'持仓计算')").run(name).lastInsertRowid);}
-    db.prepare('INSERT INTO investment_books VALUES (?)').run(id);return id;
+    db.prepare('INSERT INTO investment_books VALUES (?)').run(id);invSync(id);return id;
    });json(res,201,{id});return true;
   }
   const events=pathname.match(/^\/api\/investments\/accounts\/(\d+)\/events$/);
@@ -731,6 +860,13 @@ async function investmentApi(req,res,pathname){
     const last=db.prepare('SELECT id FROM investment_events WHERE account_id=? AND voided=0 ORDER BY day DESC,id DESC LIMIT 1').get(e.account_id);if(last.id!==e.id)invError('只能撤销该账户最近一笔，请先撤销后续记录',409);
     db.prepare('UPDATE investment_events SET voided=1 WHERE id=?').run(e.id);invSync(e.account_id,true);
    });json(res,200,{ok:true});return true;
+  }
+  const cashRoute=pathname.match(/^\/api\/investments\/accounts\/(\d+)\/cash\/(CNY|USD|HKD)$/);
+  if(cashRoute&&req.method==='PUT'){
+   const {balance,requestId,expectedVersion}=await readBody(req);
+   const body={type:'cash_adjustment',currency:cashRoute[2],day:shanghaiDay(),balance,requestId,expectedVersion};
+   const result=invAtomic(()=>invSaveEvent(Number(cashRoute[1]),body));
+   json(res,200,result);return true;
   }
   const holding=pathname.match(/^\/api\/investments\/accounts\/(\d+)\/holdings\/(\d+)$/);
   if(holding&&req.method==='PUT'){
