@@ -127,7 +127,14 @@ const assetsHtml=get('assetAllocation').innerHTML,debtsHtml=get('liabilityAlloca
 assert.match(assetsHtml,/400\.04/);assert.match(assetsHtml,/乙.*75\.00%.*甲&lt;卡&gt;.*25\.00%/s);
 assert.match(debtsHtml,/房贷.*90\.00%.*短贷.*10\.00%/s);
 assert.doesNotMatch(debtsHtml,/旧贷|银行/);assert.doesNotMatch(assetsHtml,/短贷|房贷/);
-assert.equal((assetsHtml.match(/data-arc=/g)||[]).length,2);
+assert.equal((assetsHtml.match(/data-arc=/g)||[]).length,1);
+assert.match(assetsHtml,/data-group="0"[^>]*><span>银行<\/span><strong>100\.00%/);
+assert.equal((assetsHtml.match(/data-account-part=/g)||[]).length,2);
+vm.runInContext(`state.accounts.push({kind:'asset',category:'基金<甲>',value_cny:100.01},{kind:'asset',category:'零',value_cny:0});renderAllocation()`,context);
+const chartHtml=get('assetAllocation').innerHTML.split('balance-columns')[0];
+assert.match(chartHtml,/银行<\/span><strong>80\.00%/);
+assert.match(chartHtml,/基金&lt;甲&gt;<\/span><strong>20\.00%/);
+assert.equal((chartHtml.match(/data-group=/g)||[]).length,2);
 vm.runInContext(`state.accounts=[{name:'清偿',kind:'liability',value_cny:0}];renderAllocation()`,context);
 assert.match(get('liabilityAllocation').innerHTML,/暂无负债/);
 assert.doesNotMatch(get('liabilityAllocation').innerHTML,/NaN|Infinity|data-arc=/);

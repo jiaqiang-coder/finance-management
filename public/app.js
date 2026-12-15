@@ -487,18 +487,37 @@ function accountDistribution(accounts,kind){
   name:a.name||a.category,category:a.category,amount:Math.round(Number(a.value_cny)*100)
  })).filter(a=>Number.isFinite(a.amount)&&a.amount>=0).sort((a,b)=>b.amount-a.amount);
  const total=rows.reduce((n,r)=>n+r.amount,0);
+ const byCategory=new Map();
+ for(const row of rows){
+  const name=row.category||row.name||'未分类';
+  if(!byCategory.has(name))byCategory.set(name,{name,amount:0});
+  row.group=byCategory.get(name);
+  row.group.amount+=row.amount;
+ }
+ const groups=[...byCategory.values()].filter(g=>g.amount).sort((a,b)=>b.amount-a.amount);
+ function setPercent(r){
+  r.share=total?r.amount/total*100:0;
+  r.percent=r.share>0&&r.share<.01?'<0.01%':r.share<100&&r.share>=99.995?'>99.99%':r.share.toFixed(2)+'%';
+ }
  let offset=0;
- rows.forEach((row,i)=>{
-  row.start=offset;row.share=total?row.amount/total*100:0;offset+=row.share;
-  row.percent=row.share>0&&row.share<.01?'<0.01%':row.share<100&&row.share>99.995?'>99.99%':row.share.toFixed(2)+'%';
-  row.color=row.amount?(palette[i]||`hsl(${(i*137.508+(kind==='asset'?158:12))%360} 48% 44%)`):'#c3ced2';
+ groups.forEach((group,i)=>{
+  setPercent(group);
+  group.index=i;
+  group.start=offset;
+  group.mid=offset+group.share/2;
+  offset+=group.share;
+  group.color=palette[i]||`hsl(${(i*137.508+(kind==='asset'?158:12))%360} 48% 44%)`;
  });
- return {rows,total};
+ for(const row of rows){
+  setPercent(row);
+  row.color=row.amount?row.group.color:'#c3ced2';
+ }
+ return {rows,total,groups};
 }
 function renderAllocation(){
  for(const [kind,id,title] of [['asset','assetAllocation','资产'],['liability','liabilityAllocation','负债']]){
   const root=document.getElementById(id);
-  const {rows,total}=accountDistribution(state.accounts,kind);
+  const {rows,total,groups}=accountDistribution(state.accounts,kind);
   const active=rows.filter(r=>r.amount>0),zero=rows.slice(active.length);
   const amount=cents=>distributionMoney.format(cents/100);
   const tableRow=(r,i)=>{
@@ -508,29 +527,47 @@ function renderAllocation(){
     <span class="balance-number">${amount(r.amount)}</span><span class="balance-rate">${escapeHtml(r.percent)}</span>
    </${r.amount?'button':'div'}>`;
   };
-  const arcs=active.map((r,i)=>`<circle data-arc="${i}" cx="110" cy="110" r="93" pathLength="100" fill="none" stroke="${r.color}" stroke-width="23" stroke-dasharray="${r.share} 100" stroke-dashoffset="-${r.start}"><title>${escapeHtml(r.name)} · ${amount(r.amount)} · ${escapeHtml(r.percent)}</title></circle>`).join('');
-  const chart=`<div class="balance-plot"><svg viewBox="0 0 220 220" role="img" aria-label="${title}分布，合计 ${amount(total)}"><g transform="rotate(-90 110 110)">${arcs}</g></svg>
-   <div class="balance-center"><span>总${title}</span><strong>${amount(total)}</strong><small>${active.length} 个非零账户</small></div></div>`;
+  const arcs=groups.map((r,i)=>`<circle data-arc="${i}" cx="110" cy="110" r="93" pathLength="100" fill="none" stroke="${r.color}" stroke-width="23" stroke-dasharray="${r.share} 100" stroke-dashoffset="-${r.start}"><title>${escapeHtml(r.name)} · ${amount(r.amount)} · ${escapeHtml(r.percent)}</title></circle>`).join('');
+  // Follow the clockwise order on the right and reverse it on the left.
+  const labels=side=>{
+   const items=groups.filter(g=>(g.mid<=50)===(side==='right'));
+   if(side==='left')items.reverse();
+   return `<div class="balance-labels ${side}">${items.map(g=>`<button type="button" data-group="${g.index}" aria-pressed="false" style="--part:${g.color}"><span>${escapeHtml(g.name)}</span><strong>${escapeHtml(g.percent)}</strong></button>`).join('')}</div>`;
+  };
+  const chart=`<div class="balance-chart">${labels('left')}<div class="balance-plot"><svg viewBox="0 0 220 220" role="img" aria-label="${title}分布，合计 ${amount(total)}"><g transform="rotate(-90 110 110)">${arcs}</g></svg>
+   <div class="balance-center"><span>总${title}</span><strong>${amount(total)}</strong><small>${active.length} 个非零账户</small></div></div>${labels('right')}</div>`;
   const empty=`<div class="dashboard-empty"><strong>暂无${title}</strong><span>${rows.length?'所有账户余额均为零':'尚未添加'+title+'账户'}</span></div>`;
   root.innerHTML=(total?chart:empty)+(rows.length?`<div class="balance-columns"><span>账户 / 分类</span><span>金额（人民币）</span><span>占比</span></div>`:'')+
    active.map(tableRow).join('')+(zero.length?`<details class="balance-zero"><summary>零余额账户（${zero.length}）</summary>${zero.map(tableRow).join('')}</details>`:'');
   if(!total)continue;
   const center=root.querySelector('.balance-center'),arcsList=root.querySelectorAll('[data-arc]'),buttons=root.querySelectorAll('[data-account-part]');
   if(!center)return;
-  let pinned=-1;
-  function highlight(index){
-   const r=active[index];
+  const labelButtons=root.querySelectorAll('[data-group]');
+  let pinned=null;
+  function highlight(r){
+   const group=r?.group||r;
    center.children[0].textContent=r?r.name:'总'+title;
    center.children[1].textContent=amount(r?r.amount:total);
    center.children[2].textContent=r?r.percent:active.length+' 个非零账户';
-   arcsList.forEach((arc,i)=>{arc.style.opacity=r&&i!==index?'.32':'1';});
-   buttons.forEach((b,i)=>{b.classList.toggle('part-active',index===i);b.setAttribute('aria-pressed',String(pinned===i));});
+   arcsList.forEach((arc,i)=>{arc.style.opacity=r&&groups[i]!==group?'.25':'1';});
+   buttons.forEach((b,i)=>{
+    b.classList.toggle('part-active',active[i]===r||active[i].group===r);
+    b.setAttribute('aria-pressed',String(pinned===active[i]));
+   });
+   labelButtons.forEach(b=>{
+    const g=groups[b.dataset.group];
+    b.classList.toggle('part-active',group===g);
+    b.setAttribute('aria-pressed',String(pinned===g));
+   });
   }
-  for(const nodes of [buttons,arcsList])nodes.forEach((node,i)=>{
-   node.onmouseenter=node.onfocus=()=>highlight(i);
+  function bind(node,item){
+   node.onmouseenter=node.onfocus=()=>highlight(item);
    node.onmouseleave=node.onblur=()=>highlight(pinned);
-   node.onclick=()=>{pinned=pinned===i?-1:i;highlight(pinned);};
-  });
+   node.onclick=()=>{pinned=pinned===item?null:item;highlight(pinned);};
+  }
+  buttons.forEach((node,i)=>bind(node,active[i]));
+  arcsList.forEach((node,i)=>bind(node,groups[i]));
+  labelButtons.forEach(node=>bind(node,groups[node.dataset.group]));
  }
 }
 function renderAlerts() {
