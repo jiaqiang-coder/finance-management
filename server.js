@@ -590,6 +590,8 @@ db.exec(`
  CREATE TABLE IF NOT EXISTS investment_securities(id INTEGER PRIMARY KEY,market TEXT NOT NULL,symbol TEXT NOT NULL,name TEXT NOT NULL,currency TEXT NOT NULL,exchange TEXT NOT NULL,UNIQUE(market,symbol,exchange));
  CREATE TABLE IF NOT EXISTS investment_events(id INTEGER PRIMARY KEY,account_id INTEGER NOT NULL REFERENCES investment_books(account_id),security_id INTEGER REFERENCES investment_securities(id),type TEXT NOT NULL,day TEXT NOT NULL,quantity REAL NOT NULL DEFAULT 0,price REAL NOT NULL DEFAULT 0,fee REAL NOT NULL DEFAULT 0,currency TEXT NOT NULL,amount REAL NOT NULL DEFAULT 0,request_id TEXT NOT NULL UNIQUE,request_body TEXT NOT NULL,voided INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
  CREATE TABLE IF NOT EXISTS investment_quotes(security_id INTEGER PRIMARY KEY REFERENCES investment_securities(id),price REAL NOT NULL,quoted_at TEXT NOT NULL,source TEXT NOT NULL,received_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS digest_books(day TEXT,account_id INTEGER,payload TEXT NOT NULL,PRIMARY KEY(day,account_id));
+ CREATE TABLE IF NOT EXISTS digest_closes(security_id INTEGER PRIMARY KEY,day TEXT,price REAL,prev_day TEXT,prev_price REAL);
  CREATE TABLE IF NOT EXISTS investment_values(day TEXT NOT NULL,account_id INTEGER NOT NULL,amount REAL,PRIMARY KEY(day,account_id));
  CREATE TABLE IF NOT EXISTS investment_imports(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS investment_daily_sync(day TEXT PRIMARY KEY,status TEXT NOT NULL,attempts INTEGER NOT NULL,attempted_ms INTEGER NOT NULL);
@@ -652,10 +654,17 @@ function invValuation(accountId){
 function invSync(accountId,strict=false){
  const v=invValuation(accountId);
  const held=v.positions.filter(p=>p.quantity>0);
+ const valuationDay=shanghaiDay();
  const amount=held.some(p=>p.marketValueCny===null)?null:invRound(held.reduce((sum,p)=>sum+p.marketValueCny,0));
  db.prepare(`INSERT INTO investment_values VALUES(?,?,?) ON CONFLICT(day,account_id)
  DO UPDATE SET amount=excluded.amount WHERE amount IS NOT excluded.amount`).run(shanghaiDay(),accountId,amount);
  if(!v.complete){if(strict)invError('缺少 '+v.missing.join('、')+'，请先在汇率页面同步或维护报价');return v;}
+ // Preserve the components actually used, including FX on broker cash, before quotes change.
+ const detail={total:moneyCents(v.netValueCny),rates:v.fx.rates,cash:v.cash,
+  positions:held.map(p=>({id:p.security_id,name:p.name,symbol:p.symbol,currency:p.currency,quantity:p.quantity,
+   price:p.price,day:p.quoteDate,close:!!p.quoteSource?.includes('日收盘价')}))};
+ db.prepare(`INSERT INTO digest_books VALUES(?,?,?) ON CONFLICT(day,account_id)
+  DO UPDATE SET payload=excluded.payload WHERE payload<>excluded.payload`).run(valuationDay,accountId,JSON.stringify(detail));
  // Linked account is CNY reporting only; existing manual account must be explicitly converted.
  db.prepare("UPDATE accounts SET currency='CNY',original_value=?,value_cny=?,fx_mode='manual',fx_rate=1,update_method='持仓计算',updated_at=CURRENT_TIMESTAMP WHERE id=? AND value_cny IS NOT ?").run(v.netValueCny,v.netValueCny,accountId,v.netValueCny);
  return v;
@@ -734,14 +743,19 @@ function invYahooInstrument(s){
  else throw Error('不支持的市场');
  return {symbol,exchange,timezone:s.market==='US'?'America/New_York':s.market==='HK'?'Asia/Hong_Kong':'Asia/Shanghai'};
 }
+function closePair(bars,source){
+ const bar=bars[0];
+ if(!bar)throw Error('没有有效收盘价');
+ const prev=bars.find(b=>b.datetime<bar.datetime);
+ return {datetime:bar.datetime,close:Number(bar.close),source,prevDay:prev?.datetime||null,prevPrice:prev?Number(Number(prev.close).toPrecision(7)):null};
+}
 async function invYahooClose(s,targetDay){
  const instrument=invYahooInstrument(s),u=new URL('https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(instrument.symbol));u.search=new URLSearchParams({range:'3mo',interval:'1d',includePrePost:'false'});
  const response=await fetch(u,{headers:{'User-Agent':'Hengzi/0.4 personal-finance'},signal:AbortSignal.timeout(7000)}),q=await response.json(),data=q.chart?.result?.[0],meta=data?.meta;
  if(!response.ok||q.chart?.error||meta?.symbol!==instrument.symbol||meta?.currency!==s.currency||!instrument.exchange.includes(meta?.exchangeName)||!Array.isArray(data?.timestamp))throw Error('日线未通过证券、市场或币种校验');
  const closes=data.indicators?.quote?.[0]?.close,values=data.timestamp.map((stamp,i)=>({datetime:new Date(stamp*1000).toLocaleDateString('sv-SE',{timeZone:instrument.timezone}),close:closes?.[i]}));
- const bar=values.filter(b=>validTxDay(b.datetime)&&b.datetime<=targetDay&&typeof b.close==='number'&&Number.isFinite(b.close)&&b.close>0&&b.close<=1e10).sort((a,b)=>b.datetime.localeCompare(a.datetime))[0];
- if(!bar)throw Error('没有目标日及之前的有效收盘价');
- return {...bar,source:'Yahoo 财经日收盘价（交易所当地交易日）'};
+ const bars=values.filter(b=>validTxDay(b.datetime)&&b.datetime<=targetDay&&typeof b.close==='number'&&Number.isFinite(b.close)&&b.close>0&&b.close<=1e10).sort((a,b)=>b.datetime.localeCompare(a.datetime));
+ return closePair(bars,'Yahoo 财经日收盘价（交易所当地交易日）');
 }
 function invMarketSecurity(s){
  if(s.market!=='CN')return s;
@@ -758,17 +772,15 @@ async function invSinaClose(s,target){
  const res=await fetch(u,{signal:AbortSignal.timeout(4500)});
  if(!res.ok)throw Error('无日线');
  const rows=await res.json();
- const bar=rows.filter(r=>validTxDay(r.day)&&r.day<=target&&Number(r.close)>0&&Number(r.close)<=1e10&&Number(r.low)<=Number(r.close)&&Number(r.high)>=Number(r.close)).sort((a,b)=>b.day.localeCompare(a.day))[0];
- if(!bar)throw Error('无收盘价');
- return {datetime:bar.day,close:Number(bar.close),source:'新浪财经日收盘价'};
+ const bars=rows.filter(r=>validTxDay(r.day)&&r.day<=target&&Number(r.close)>0&&Number(r.close)<=1e10&&Number(r.low)<=Number(r.close)&&Number(r.high)>=Number(r.close)).sort((a,b)=>b.day.localeCompare(a.day)).map(r=>({datetime:r.day,close:r.close}));
+ return closePair(bars,'新浪财经日收盘价');
 }
 async function invTwelveClose(s,targetDay,key){
    const u=new URL('https://api.twelvedata.com/time_series');u.search=new URLSearchParams({symbol:s.symbol,exchange:s.exchange,apikey:key,interval:'1day',end_date:targetDay+' 23:59:59',outputsize:'5',order:'desc',adjust:'none'});
    const response=await fetch(u,{signal:AbortSignal.timeout(6000)}),q=await response.json(),meta=q.meta;
    if(!response.ok||q.status==='error'||meta?.currency!==s.currency||meta?.exchange!==s.exchange||String(meta?.symbol).toUpperCase()!==s.symbol||!Array.isArray(q.values))throw Error('日线未通过证券或币种校验');
-   const bar=q.values.filter(b=>validTxDay(b.datetime)&&b.datetime<=targetDay&&Number.isFinite(Number(b.close))&&Number(b.close)>0).sort((a,b)=>b.datetime.localeCompare(a.datetime))[0];
-   if(!bar)throw Error('没有目标日及之前的有效收盘价');
- return {...bar,source:'Twelve Data 日收盘价（交易所当地交易日）'};
+   const bars=q.values.filter(b=>validTxDay(b.datetime)&&b.datetime<=targetDay&&Number.isFinite(Number(b.close))&&Number(b.close)>0).sort((a,b)=>b.datetime.localeCompare(a.datetime));
+ return closePair(bars,'Twelve Data 日收盘价（交易所当地交易日）');
 }
 async function invLatestClose(s,target,key){
  let best;
@@ -778,6 +790,7 @@ async function invLatestClose(s,target,key){
   try{
    const bar=await source(s,target,key);
    if(Number(bar.close)>0&&Number(bar.close)<=1e10&&(!best||bar.datetime>best.datetime))best=bar;
+   if(bar.datetime===best?.datetime&&!best.prevDay&&bar.prevDay)best=bar;
    if(best?.datetime===target)break;
   }catch{/* Try the next provider without logging credentials or response bodies. */}
  }
@@ -822,6 +835,7 @@ async function invRefreshQuotes(){
      errors.push(s.symbol);continue;
     }
     const price=Number(Number(bar.close).toPrecision(7));
+    db.prepare('INSERT OR REPLACE INTO digest_closes VALUES(?,?,?,?,?)').run(s.id,bar.datetime,price,bar.prevDay,bar.prevPrice);
     save.run(s.id,price,bar.datetime,bar.source,new Date().toISOString());
     updated++;
    }
@@ -1316,25 +1330,117 @@ function saveDigest(input,now=Date.now()){
  const body=Buffer.concat([cipher.update(JSON.stringify(data)),cipher.final()]);
  db.prepare('INSERT OR REPLACE INTO digest_settings VALUES(1,?)').run(Buffer.concat([iv,cipher.getAuthTag(),body]).toString('base64'));
 }
+function digestAttribution(day,prevDay,current,prev,esc,signed){
+ if(!prev)return '<p>缺少前一日快照，暂不能拆分资产变动。</p>';
+ const books=d=>new Map(db.prepare('SELECT account_id,payload FROM digest_books WHERE day=?').all(d).map(r=>[r.account_id,JSON.parse(r.payload)]));
+ const now=books(day),then=books(prevDay);
+ const linked=new Set(db.prepare('SELECT account_id FROM investment_books').all().map(b=>b.account_id));
+ const prior=new Map(prev.items.map(i=>[i.id,i]));
+ const fx=[],prices=[],other=[],missing=new Set();
+ function add(list,label,cents){if(cents)list.push({label,cents});}
+ for(const item of current.items){
+  const {id,name}=item,old=prior.get(id);
+  prior.delete(id);
+  const delta=item.cents-(old?.cents||0);
+  let currencyImpact=0,priceImpact=0;
+  if(old&&linked.has(id)){
+   const a=then.get(id),b=now.get(id);
+   if(a?.total!==old.cents||b?.total!==item.cents)missing.add(name);
+   else{
+    const exposure=new Map(Object.entries(b.cash));
+    const earlier=new Map(a.positions.map(p=>[p.id,p]));
+    for(const p of b.positions){
+     const cur=p.currency,q=earlier.get(p.id);
+     exposure.set(cur,(exposure.get(cur)||0)+p.price*p.quantity);
+     if(!q||q.price===p.price)continue;
+     if(!q.close||!p.close||q.day>=p.day||q.currency!==cur||!(a.rates[cur]>0)){
+      missing.add(name+' · '+p.name);continue;
+     }
+     const change=moneyCents(Math.min(p.quantity,q.quantity)*(p.price-q.price)*a.rates[cur]);
+     priceImpact+=change;
+     add(prices,name+' · '+p.name+' '+p.symbol+'（'+q.day+' → '+p.day+'）',change);
+    }
+    for(const [cur,value] of exposure){
+     if(!value||cur==='CNY')continue;
+     if(!(a.rates[cur]>0&&b.rates[cur]>0)){missing.add(name+' '+cur);continue;}
+     const impact=moneyCents(value*b.rates[cur])-moneyCents(value*a.rates[cur]);
+     currencyImpact+=impact;
+     add(fx,name+' · '+cur+' '+a.rates[cur]+' → '+b.rates[cur],impact);
+    }
+   }
+  }else if(old&&item.currency!=='CNY'&&item.currency){
+   if(item.fx_mode==='auto'&&old.fx_mode==='auto'&&item.currency===old.currency&&old.fx_rate>0&&item.fx_rate>0){
+    currencyImpact=item.cents-moneyCents(item.original_value*old.fx_rate);
+    add(fx,name+' · '+item.currency+' '+old.fx_rate+' → '+item.fx_rate,currencyImpact);
+   }else if(delta)missing.add(name);
+  }
+  add(other,name+(old?'':'（新增）'),delta-currencyImpact-priceImpact);
+ }
+ for(const old of prior.values())add(other,old.name+'（移出）',-old.cents);
+ const block=(label,rows,partial=false)=>{
+  const sum=rows.reduce((n,r)=>n+r.cents,0);
+  const lines=rows.sort((a,b)=>Math.abs(b.cents)-Math.abs(a.cents)).map(r=>esc(r.label)+'　'+signed(r.cents));
+  return '<p><b>'+label+'　'+(partial&&!rows.length?'数据不足':signed(sum)+(partial?'（可拆分部分）':''))+'</b>'+(lines.length?'<br>'+lines.join('<br>'):'')+'</p>';
+ };
+ return '<h3>总资产变动　'+signed(current.total-prev.total)+'</h3>'+
+  block('汇率影响',fx,missing.size)+block('股价影响',prices,missing.size)+block('其他及未拆分',other)+
+  (missing.size?'<p>无法完整拆分：'+[...missing].map(esc).join('、')+'。缺少可比持仓、收盘价或汇率，差额计入其他。</p>':'')+
+  '<small>汇率按期末外币余额（含证券和现金）重估。股价按两日较小持仓量、前日汇率及账本收盘价差估算。交易、现金变化、手动估值和舍入差额计入其他。</small>';
+}
+function digestMoves(day,esc){
+ const held=new Set();
+ for(const book of db.prepare('SELECT account_id FROM active_books').all()){
+  for(const p of invReplay(book.account_id).positions)if(p.quantity>0)held.add(p.security_id);
+ }
+ if(!held.size)return '<h3>持仓涨跌</h3><p>暂无持仓</p>';
+ const rows=db.prepare(`SELECT s.id,s.name,s.symbol,s.market,s.currency,c.day,c.price,c.prev_day,c.prev_price
+  FROM investment_securities s LEFT JOIN digest_closes c ON c.security_id=s.id`).all();
+ const up=[],down=[],flat=[],pending=[];
+ for(const r of rows){
+  if(!held.has(r.id))continue;
+  const label=esc(r.name+'（'+r.market+' '+r.symbol+'）');
+  if(r.day!==day||!r.prev_day||r.prev_day>=day||!(r.prev_price>0&&r.price>0)){
+   pending.push(label+(r.day===day?' 缺前收盘价':r.day?' 最近收盘 '+r.day:' 暂无收盘价'));continue;
+  }
+  const rate=(r.price-r.prev_price)/r.prev_price*100;
+  const color=rate>0?'#11745d':rate<0?'#be5036':'#70818c';
+  const text=label+' <b style="color:'+color+'">'+(rate>0?'+':'')+rate.toFixed(2)+'%</b>'+
+   ' · '+r.currency+' '+r.prev_price+' → '+r.price+'（前收 '+r.prev_day+'）';
+  (rate>0?up:rate<0?down:flat).push({rate,text});
+ }
+ const list=(title,entries)=>entries.length?'<p><b>'+title+'</b><br>'+entries.sort((a,b)=>Math.abs(b.rate)-Math.abs(a.rate)).map(r=>(Math.abs(r.rate)>=3-1e-9?'【波动提醒】':'')+r.text).join('<br>')+'</p>':'';
+ return '<h3>持仓涨跌 · '+day+'</h3><p>上涨 '+up.length+'　下跌 '+down.length+'　持平 '+flat.length+'　待更新 '+pending.length+'</p>'+
+  list('上涨',up)+list('下跌',down)+list('持平',flat)+
+  (pending.length?'<p>休市或尚未更新<br>'+pending.join('<br>')+'</p>':'')+
+  '<small>以发送时持有的股票和 ETF 为准，按交易所当地收盘价与上次收盘价比较，涨跌达到 3% 标记提醒。行情可能晚于账本日终入账，未重复计入上述变动。</small>';
+}
 function assetDigest(day){
  const load=d=>{
   const row=db.prepare('SELECT payload FROM daily_snapshots WHERE day=?').get(d);
   if(!row)return null;
-  const snap=JSON.parse(row.payload),items=snap.items.filter(i=>i.kind==='asset').map(i=>({...i,cents:moneyCents(i.value_cny)}));
+  const snap=JSON.parse(row.payload);
+  const accounts=snap.items.map(i=>({...i,cents:moneyCents(i.value_cny)}));
+  const items=accounts.filter(i=>i.kind==='asset'),debts=accounts.filter(i=>i.kind==='liability');
+  const debt=debts.reduce((n,i)=>n+i.cents,0);
+  if(!Number.isSafeInteger(debt)||debt!==moneyCents(snap.totals.CNY.liabilities))throw Error('负债快照金额不一致');
   const total=items.reduce((n,i)=>n+i.cents,0);
   if(!Number.isSafeInteger(total)||total!==moneyCents(snap.totals.CNY.assets))throw Error('快照金额不一致');
-  return {items,total};
+  return {items,total,debts,debt,net:total-debt};
  };
  const prevDay=changeDay(day,-1),current=load(day),prev=load(prevDay);
  if(!current)return null;
  const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
  const money=n=>(n/100).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
  const pct=v=>(v*100).toFixed(2)+'%';
- const row=(name,n,b,style='')=>{
-  const diff=n-b,sign=diff>0?'+':'',color=diff>0?'#11745d':diff<0?'#be5036':'#70818c';
-  const change=!prev?'暂无对比':b===undefined?'新增':sign+money(diff)+(b?' ('+sign+pct(diff/b)+')':'');
-  return `<tr style="${style}"><td align="left">${esc(name)}</td><td>${money(n)}</td><td>${current.total?pct(n/current.total):'—'}</td><td style="color:${color}">${change}</td></tr>`;
+ const signed=n=>(n>0?'+':'')+money(n);
+ const changeCell=(n,b,debt=false)=>{
+  if(b===undefined)return '<td style="color:#70818c">'+(prev?'新增':'暂无对比')+'</td>';
+  const diff=n-b;
+  const color=!diff?'#70818c':(debt?-diff:diff)>0?'#11745d':'#be5036';
+  return `<td style="color:${color}">${signed(diff)}${b>0?' ('+(diff>0?'+':'')+pct(diff/b)+')':''}</td>`;
  };
+ const table='<table width="100%" cellpadding="6" cellspacing="0" style="font-size:13px;text-align:right;overflow-wrap:anywhere">';
+ const summary=(name,value,old,debt=false)=>`<tr><th align="left">${name}</th><td>${money(value)}</td>${changeCell(value,old,debt)}</tr>`;
  const groups=items=>{
   const map=new Map();
   for(const item of items){
@@ -1344,20 +1450,30 @@ function assetDigest(day){
   }
   return map;
  };
- const old=groups(prev?.items||[]),byId=new Map(prev?.items.map(i=>[i.id,i.cents]));
- const seen=new Set(current.items.map(i=>i.id));
- let rows=row('总资产',current.total,prev?.total,'font-weight:bold;background:#dff3ed');
- for(const [name,g] of [...groups(current.items)].sort((a,b)=>b[1].sum-a[1].sum)){
-  rows+=row(name,g.sum,old.get(name)?.sum,'font-weight:bold;background:#eff4f7');
-  for(const i of g.items.sort((a,b)=>b.cents-a.cents))rows+=row('　'+i.name,i.cents,byId.get(i.id));
-  old.delete(name);
+ function detail(title,items,before,total,debt=false){
+  const row=(name,n,b,style='')=>`<tr style="${style}"><td align="left">${esc(name)}</td><td>${money(n)}</td><td>${total?pct(n/total):'—'}</td>${changeCell(n,b,debt)}</tr>`;
+  const old=groups(before||[]),byId=new Map(before?.map(i=>[i.id,i.cents]));
+  const seen=new Set(items.map(i=>i.id));
+  let rows='';
+  for(const [name,g] of [...groups(items)].sort((a,b)=>b[1].sum-a[1].sum)){
+   rows+=row(name,g.sum,old.get(name)?.sum,'font-weight:bold;background:#eff4f7');
+   for(const i of g.items.sort((a,b)=>b.cents-a.cents))rows+=row('　'+i.name,i.cents,byId.get(i.id));
+   old.delete(name);
+  }
+  for(const [name,g] of old)rows+=row(name+'（已移出）',0,g.sum,'background:#eff4f7');
+  for(const i of before||[])if(!seen.has(i.id))rows+=row(i.name+'（已移出）',0,i.cents);
+  return `<h3>${title}明细</h3>${table}<tr><th align="left">分类 / 账户</th><th>余额</th><th>占总${title}</th><th>日变动（幅度）</th></tr>${rows||'<tr><td colspan="4">暂无'+title+'</td></tr>'}</table>`;
  }
- for(const [name,g] of old)rows+=row(name+'（已移出）',0,g.sum,'background:#eff4f7');
- for(const i of prev?.items||[])if(!seen.has(i.id))rows+=row(i.name+'（已移出）',0,i.cents);
- return `<div style="font:14px/1.6 sans-serif;color:#20373c"><h2>衡资 · 资产日报</h2>
+ return `<div style="font:14px/1.6 sans-serif;color:#20373c"><h2>衡资 · 资产负债日报</h2>
  <p>${day} 北京时间日终 · 人民币元 · ${prev?'较 '+prevDay+' 日终':'缺少前一日快照'}</p>
- <table width="100%" cellpadding="7" cellspacing="0" style="font-size:13px;text-align:right"><tr><th align="left">分类 / 账户</th><th>余额</th><th>占总资产</th><th>日变动（幅度）</th></tr>${rows}</table>
- <p>分类行是小计。按账本当日折算金额统计，包含汇率及资金进出影响。前值为零时不计算变动率。</p></div>`;
+ ${table}<tr><th align="left">概览</th><th>余额</th><th>日变动（幅度）</th></tr>
+ ${summary('净资产',current.net,prev?.net)}${summary('总资产',current.total,prev?.total)}${summary('总负债',current.debt,prev?.debt,true)}</table>
+ ${digestAttribution(day,prevDay,current,prev,esc,signed)}
+ ${digestMoves(day,esc)}
+ ${detail('资产',current.items,prev?.items,current.total)}
+ ${detail('负债',current.debts,prev?.debts,current.debt,true)}
+ <p>分类行是小计。净资产为总资产减去全部负债。前值不为正时仅列变动金额。</p></div>`;
+
 }
 async function sendDigest(c,subject,html){
  const socket=require('node:tls').connect({host:c.host,servername:c.host,port:465,minVersion:'TLSv1.2',rejectUnauthorized:true});
