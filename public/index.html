@@ -567,7 +567,7 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 <div class="field"><label for="digestSecret">SMTP 授权码 / 应用专用密码</label><input type="password" id="digestSecret" autocomplete="new-password" maxlength="256" placeholder="请勿填写邮箱登录密码"></div>
 <div class="field"><label for="digestTime">每日发送时间（北京时间）</label><input id="digestTime" type="time" required step="60" value="09:00" style="min-width:0;max-width:100%"><small>若今天已发送或新时间已过，从明天起按新时间发送。</small></div>
 <label><input id="digestOn" type="checkbox" style="width:auto;height:auto"> 开启每日发送</label>
-<div style="display:flex;flex-wrap:wrap;gap:10px"><button class="btn primary" type="submit">保存设置</button><button class="btn" type="button" id="digestTest">发送测试邮件</button></div>
+<div style="display:flex;flex-wrap:wrap;gap:10px"><button class="btn primary" type="submit">保存设置</button><button class="btn" type="button" id="digestTest">发送测试邮件</button><button class="btn" type="button" id="digestResend">重发今日日报</button></div>
 </fieldset>
 <p id="digestHint" role="status"></p>
 </form>
@@ -772,6 +772,6 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
  <div class="toolbar-right"><button type="button" class="btn" id="cashCancel">取消</button><button class="btn primary" id="cashSave">保存余额</button></div>
 </form>
 </dialog>
-<script src="/app/fm/app.js?v=digest-time-20261215"></script>
+<script src="/app/fm/app.js?v=digest-copy-20261219"></script>
 </body>
 </html>

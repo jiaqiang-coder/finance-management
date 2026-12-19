@@ -474,14 +474,14 @@ function bindDigest(){
   el('On').checked=c.enabled;
   el('Secret').value='';
   el('Secret').placeholder=c.hasSecret?'已加密保存，留空保留原授权码':'请勿填写邮箱登录密码';
-  el('Test').disabled=!c.hasSecret;
+  el('Resend').disabled=el('Test').disabled=!c.hasSecret;
   const statuses={sent:'已提交邮件服务器',missing:'无昨日快照',failed:'发送失败',unknown:'投递状态未知，请核对邮箱',sending:'发送中'};
   el('State').textContent=[c.enabled?'每日 '+c.sendTime:'未开启',c.last?c.last.day+' 日报'+statuses[c.last.status]:''].filter(Boolean).join(' · ');
   hint(c.unreadable?'原设置无法解密，请重新填写。':c.enabled?'当前收件邮箱为 '+c.recipient+'，更改后请保存。':'建议先保存并发送测试邮件，确认收到后再开启。测试邮件不含资产数据。');
   fields.disabled=false;
  }
  form.oninput=()=>{
-  el('Test').disabled=true;
+  el('Resend').disabled=el('Test').disabled=true;
   hint(sender&&sender!==el('From').value.trim()?'更换发件邮箱需要重新填写授权码。':'请保存更改，发送时以最新保存的邮箱和时间为准。');
  };
  async function submit(test){
@@ -497,6 +497,16 @@ function bindDigest(){
  }
  form.onsubmit=e=>{e.preventDefault();submit(false);};
  el('Test').onclick=()=>submit(true);
+ el('Resend').onclick=async()=>{
+  if(!window.confirm('将昨日的完整资产负债和持仓日报补发至 '+el('To').value+'，不改变每日发送计划。确认发送？'))return;
+  fields.disabled=true;
+  hint('正在补发今日日报…');
+  try{
+   const result=await api(path+'/resend',{method:'POST',body:JSON.stringify({revision})});
+   hint(result.day+' 日终报告已提交邮件服务器，请检查 '+el('To').value+' 的收件箱。');
+  }catch(e){hint(e.message);}
+  finally{fields.disabled=false;}
+ };
  api(path).then(render).catch(()=>{el('State').textContent='设置读取失败，请刷新重试';});
 }
 
