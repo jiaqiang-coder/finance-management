@@ -2,6 +2,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const {DatabaseSync}=require('node:sqlite'),db=new DatabaseSync(':memory:');
 const {Duplex}=require('node:stream');
 db.exec('CREATE TABLE daily_snapshots(day TEXT PRIMARY KEY,payload TEXT)');
+db.exec(`
+CREATE TABLE investment_books(account_id INTEGER);
+CREATE VIEW active_books AS SELECT account_id FROM investment_books;
+INSERT INTO investment_books VALUES(2),(3);
+CREATE TABLE investment_securities(id INTEGER,name TEXT,symbol TEXT,market TEXT,currency TEXT);
+INSERT INTO investment_securities VALUES(1,'港股甲','00123','HK','HKD'),(2,'基金','000001','CN','CNY'),(3,'美股甲','ABC','US','USD'),(4,'清仓证券','DEF','US','USD'),(5,'停牌','XYZ','US','USD');
+`);
 const sent=[];
 let reject=false;
 function connect(opts){
@@ -17,20 +24,22 @@ function connect(opts){
  return socket;
 }
 const src=fs.readFileSync('server.js','utf8');
-const ctx=vm.createContext({require:n=>n==='node:tls'?{connect}:require(n),db,APP_PASSWORD:crypto.randomUUID(),crypto,Buffer,Date,setTimeout,clearTimeout,closeTrendDays(){}});
+const ctx=vm.createContext({require:n=>n==='node:tls'?{connect}:require(n),db,APP_PASSWORD:crypto.randomUUID(),crypto,Buffer,Date,setTimeout,clearTimeout,closeTrendDays(){},invReplay:()=>({positions:[1,2,3,4,5].map(security_id=>({security_id,quantity:security_id===4?0:5}))})});
 function load(){
  vm.runInContext(src.slice(src.indexOf('function shanghaiDay'),src.indexOf('\n',src.indexOf('function shanghaiDay')))+
  src.slice(src.indexOf('const DAY_MS'),src.indexOf('const stampSql'))+
  src.slice(src.indexOf('const moneyCents'),src.indexOf('function totalsFor'))+
  src.slice(src.indexOf('// Daily asset email'),src.indexOf('const digestTick')),ctx);
 }
+db.exec(src.slice(src.indexOf('CREATE TABLE IF NOT EXISTS digest_books'),src.indexOf('CREATE TABLE IF NOT EXISTS investment_values')));
+db.exec(`INSERT INTO digest_closes VALUES(1,'2026-12-17',103,'2026-12-16',100),(2,'2026-12-17',1,'2026-12-16',1),(3,'2026-12-17',95,'2026-12-16',100),(5,'2026-12-16',99,'2026-12-15',111)`);
 load();
 const at=s=>Date.parse('2026-12-'+s+'+08:00');
 const settings={revision:'',sender:'sender@qq.com',recipient:'a@example.com',secret:'private-test',enabled:true};
 const save=(patch={},now=at('12T07:00'))=>ctx.saveDigest({...settings,revision:ctx.digestStatus().revision,...patch},now);
 const account=(id,value_cny)=>({id,kind:'asset',category:'存款',name:'账户<'+id+'>',value_cny});
 for(const [d,a,b] of [[10,60,40],[11,80,40],[12,90,50],[13,100,80],[14,100,90]]){
- db.prepare('INSERT INTO daily_snapshots VALUES(?,?)').run('2026-12-'+d,JSON.stringify({items:[account(1,a),account(2,b),{kind:'liability',name:'负债',value_cny:30}],totals:{CNY:{assets:a+b}}}));
+ db.prepare('INSERT INTO daily_snapshots VALUES(?,?)').run('2026-12-'+d,JSON.stringify({items:[account(1,a),account(2,b),{id:10,kind:'liability',category:'长期负债',name:'房贷',value_cny:30},{id:11,kind:'liability',category:'流动负债',name:'信用卡',value_cny:d===10?20:10}],totals:{CNY:{assets:a+b,liabilities:d===10?50:40}}}));
 }
 (async()=>{
  await ctx.dailyDigest(at('12T09:00'));assert.equal(sent.length,0);
@@ -46,7 +55,27 @@ for(const [d,a,b] of [[10,60,40],[11,80,40],[12,90,50],[13,100,80],[14,100,90]])
  assert.equal(sent.length,1);assert.match(sent[0][5],/a@example.com/);
  const html=Buffer.from(sent[0][7].split('\r\n\r\n')[1],'base64').toString();
  for(const fragment of ['2026-12-11','2026-12-10','120.00','66.67%','+20.00 (+33.33%)','账户&lt;1&gt;'])assert(html.includes(fragment),fragment);
- assert(!html.includes('负债'));
+ for(const t of ['总负债</th><td>40.00','净资产</th><td>80.00','+30.00 (+60.00%)','房贷','信用卡','流动负债','占总负债','25.00%','-10.00 (-50.00%)'])assert(html.includes(t),t);
+ const snap=(day,cash,rate,book,loan)=>{
+  const items=[{...account(1,cash*rate),currency:'USD',original_value:cash,fx_mode:'auto',fx_rate:rate},
+   {...account(2,book),name:'美股账户'},...loan?[{id:4,name:'贷款',kind:'liability',value_cny:loan}]:[]];
+  db.prepare('INSERT INTO daily_snapshots VALUES(?,?)').run(day,JSON.stringify({items,totals:{CNY:{assets:cash*rate+book,liabilities:loan}}}));
+ };
+ const book=(day,price,rate,total,quantity=10)=>{
+  db.prepare('INSERT INTO digest_books VALUES(?,?,?)').run(day,2,JSON.stringify({total:total*100,rates:{USD:rate},cash:{USD:10},positions:[{id:3,name:'美股甲',symbol:'ABC',quantity,currency:'USD',price,close:true,day}]}));
+ };
+ snap('2026-12-16',100,7,770,200);book('2026-12-16',10,7,770);
+ snap('2026-12-17',110,7.1,923,0);book('2026-12-17',12,7.1,923);
+ const result=ctx.assetDigest('2026-12-17');
+ for(const t of ['汇率影响　+24.00','股价影响　+140.00','其他及未拆分　+70.00','总资产变动　+234.00','贷款（已移出）','美股甲 ABC','净资产</th><td>1,704.00','+434.00','【波动提醒】','+3.00%','-5.00%','上涨 1　下跌 1　持平 1　待更新 1','休市或尚未更新'])assert(result.includes(t),t);
+ assert(!result.includes('清仓证券'));
+ snap('2026-12-18',110,7.1,497,0);book('2026-12-18',12,7.1,497,5);
+ const sale=ctx.assetDigest('2026-12-18');
+ assert.match(sale,/股价影响　0.00/);assert.match(sale,/其他及未拆分　-426.00/);
+ assert.match(sale,/暂无负债/);assert(!sale.includes('波动提醒】'));
+ snap('2026-12-19',110,7.1,500,0);
+ assert.match(ctx.assetDigest('2026-12-19'),/无法完整拆分：美股账户/);
+
  assert.equal(save({recipient:'b@example.com',secret:''}),undefined);
  await ctx.dailyDigest(at('12T10:00'));assert.equal(sent.length,1);
  reject=true;await ctx.dailyDigest(at('13T09:00'));assert.equal(ctx.digestStatus().last.status,'failed');

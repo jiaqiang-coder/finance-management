@@ -158,12 +158,15 @@ with tempfile.TemporaryDirectory() as tmp:
  const symbols={'AAPL':['NMS','USD'],'600519.SS':['SHH','CNY'],'000001.SZ':['SHZ','CNY'],'0700.HK':['HKG','HKD'],'IBM':['NYQ','USD']},u=new URL(url),symbol=decodeURIComponent(u.pathname.split('/').pop()),m=symbols[symbol];
  if(!m||u.searchParams.get('includePrePost')!=='false'||u.searchParams.get('interval')!=='1d')throw Error('wrong public quote request');
  const p=JSON.parse(fs.readFileSync('quotes.json','utf8'));if(p.fail)throw Error('offline');
- return {ok:true,json:async()=>({chart:{error:null,result:[{meta:{symbol,currency:m[1],exchangeName:m[0]},timestamp:[Date.parse(p.target+'T14:30:00Z')/1000,Date.parse(p.today+'T14:30:00Z')/1000],indicators:{quote:[{close:[19,999]}],adjclose:[{adjclose:[1,1]}]}}]}})};};
+ return {ok:true,json:async()=>({chart:{error:null,result:[{meta:{symbol,currency:m[1],exchangeName:m[0]},timestamp:[Date.parse(p.target+'T14:30:00Z')/1000-86400,Date.parse(p.target+'T14:30:00Z')/1000,Date.parse(p.today+'T14:30:00Z')/1000],indicators:{quote:[{close:[18,19,999]}],adjclose:[{adjclose:[1,1]}]}}]}})};};
  ''')
   quotes(target=previous,today=today);start()
   result=call('investments/quotes/refresh',{})[0];assert result['updated']==5,result
   for b in call('investments')[0]['books']:
    for p in b['positions']:assert p['price']==19 and p['quoteDate']==previous and 'Yahoo' in p['quoteSource'],p
+  with sqlite3.connect(app/'data/hengzi.db') as db:
+   assert db.execute("SELECT count(*) FROM digest_closes WHERE day=? AND price=19 AND prev_price=18 AND prev_day=date(day,'-1 day')",(previous,)).fetchone()[0]==5
+   assert any(p['price']==19 and p['close'] for (payload,) in db.execute("SELECT payload FROM digest_books WHERE day=?",(today,)) for p in json.loads(payload)['positions'])
   stop();quotes(fail=True);start()
   result=call('investments/quotes/refresh',{})[0];assert result['updated']==0 and result['failed']==5 and '尚未更新' in result['message'],result
   for b in call('investments')[0]['books']:
