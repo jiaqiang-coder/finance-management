@@ -96,5 +96,19 @@ for(const [d,a,b] of [[10,60,40],[11,80,40],[12,90,50],[13,100,80],[14,100,90]])
  schedule('00:00','14T23:59');
  await ctx.dailyDigest(at('15T00:00'));assert.equal(sent.length,4);
  assert.match(ctx.assetDigest('2026-12-10'),/暂无对比/);
+ const snapshot=ctx.digestStatus(),count=sent.length;
+ vm.runInContext(src.slice(src.indexOf('let testingDigest='),src.indexOf('async function api(req')),ctx);
+ ctx.Date=class extends Date{static now(){return at('15T10:00')}};
+ ctx.json=(_,status,payload)=>({status,payload});
+ const copy=revision=>{
+  ctx.readBody=async()=>({revision});
+  return ctx.digestApi({method:'POST',headers:{'content-type':'application/json'}},null,'/api/digest/resend');
+ };
+ assert.equal((await copy('stale')).status,409);
+ const copyResult=await copy(snapshot.revision);
+ assert.equal(copyResult.status,200);assert.equal(copyResult.payload.day,'2026-12-14');
+ assert.equal((await copy(snapshot.revision)).status,429);assert.equal(sent.length,count+1);
+ assert.deepEqual(ctx.digestStatus(),snapshot);
+ assert.match(Buffer.from(sent.at(-1)[7].split('\r\n\r\n')[1],'base64').toString(),/持仓涨跌/);
  console.log('PASS digest: encrypted settings, 09:00 Shanghai, recipient changes, daily comparisons, duplicate prevention, retry and disable');
 })().catch(e=>{console.error(e);process.exitCode=1});

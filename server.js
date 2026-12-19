@@ -1534,7 +1534,7 @@ db.exec("UPDATE digest_jobs SET status='unknown' WHERE status='sending'");
 const digestTick=()=>dailyDigest().catch(()=>console.error('资产日报任务异常'));
 setInterval(digestTick,60000).unref();
 digestTick();
-let testingDigest=false;
+let testingDigest=false,lastDigestCopy=0;
 async function digestApi(req,res,path){
  if(req.method==='GET'&&path==='/api/digest')return json(res,200,digestStatus());
  if(req.method!=='POST'||!/^application\/json\b/i.test(req.headers['content-type']||''))return json(res,400,{error:'请求格式无效'});
@@ -1547,6 +1547,17 @@ async function digestApi(req,res,path){
  if(!c.secret||input?.revision!==c.revision||testingDigest)return json(res,409,{error:'请先保存最新设置并等待上次测试完成'});
  testingDigest=true;
  try{
+  if(path==='/api/digest/resend'){
+   const now=Date.now(),day=changeDay(shanghaiDay(now),-1);
+   if(now-lastDigestCopy<60000)return json(res,429,{error:'一分钟内已提交过补发，请先核对收件箱'});
+   if(db.prepare("SELECT 1 FROM digest_jobs WHERE day=? AND status='sending'").get(day))return json(res,409,{error:'定时邮件正在发送，请稍后再试'});
+   closeTrendDays(now);
+   const html=assetDigest(day);
+   if(!html)return json(res,409,{error:'没有昨日的日终快照，无法补发'});
+   lastDigestCopy=now;
+   await sendDigest(c,'衡资资产日报 · '+day+'（补发）',html);
+   return json(res,200,{ok:true,day});
+  }
   await sendDigest(c,'衡资 · 邮件配置测试','衡资邮件配置测试成功。本邮件不包含账本数据。');
   return json(res,200,{ok:true});
  }catch{return json(res,502,{error:'未确认发送，请检查邮箱 SMTP 服务、授权码和服务器 465 端口连接。'});}
@@ -1571,7 +1582,7 @@ async function api(req, res, pathname, searchParams) {
     res.setHeader('Set-Cookie', 'hz_session=; HttpOnly; SameSite=Strict; Secure; Path=/app/fm; Max-Age=0');
     return json(res, 200, { ok: true });
   }
-  if (pathname === '/api/digest' || pathname === '/api/digest/test') return digestApi(req,res,pathname);
+  if (pathname === '/api/digest' || pathname === '/api/digest/test' || pathname === '/api/digest/resend') return digestApi(req,res,pathname);
   if(await assistantApi(req,res,pathname))return;
   if(await investmentApi(req,res,pathname))return;
   if (pathname === '/api/fx/history' && req.method === 'GET') return json(res,200,{history:db.prepare('SELECT * FROM fx_history ORDER BY quoted_on DESC LIMIT 90').all(),jobs:db.prepare('SELECT * FROM fx_jobs ORDER BY day DESC LIMIT 7').all(),schedule:'每天北京时间 01:10 自动同步；服务器停机后恢复会补跑当天任务'});
