@@ -1330,13 +1330,37 @@ function saveDigest(input,now=Date.now()){
  const body=Buffer.concat([cipher.update(JSON.stringify(data)),cipher.final()]);
  db.prepare('INSERT OR REPLACE INTO digest_settings VALUES(1,?)').run(Buffer.concat([iv,cipher.getAuthTag(),body]).toString('base64'));
 }
+// Never use a quote fetched after the report cutoff to reconstruct an older day.
+function digestRates(day,snapshot){
+ if(snapshot?.rates)return snapshot;
+ const row=db.prepare(`SELECT * FROM fx_history WHERE quoted_on<=? AND fetched_at<?
+   ORDER BY quoted_on DESC LIMIT 1`).get(day,new Date(dayStart(changeDay(day,1))).toISOString());
+ return row?{quotedAt:row.quoted_on,rates:{USD:row.usd_cny,HKD:row.hkd_cny},history:true}:null;
+}
+function digestFxTable(day,current,prev,esc,signed,impacts,partial){
+ const quote=(fx,c)=>fx?.rates?.[c]>0?Number(fx.rates[c]).toFixed(6)+'<br><small>'+esc(fx.quotedAt||'日期未知')+(fx.history?' · 历史参考':'')+'</small>':'暂无报价';
+ const rows=['USD','HKD'].map(c=>{
+  const a=prev?.fx?.rates?.[c],b=current.fx?.rates?.[c],pct=a>0&&b>0?(b/a-1)*100:null;
+  const change=pct===null?'暂无对比':pct===0?'持平':(pct>0?'+':'')+pct.toFixed(3)+'%';
+  const carried=b>0&&current.fx?.quotedAt&&current.fx.quotedAt<day?' · 沿用':'';
+  const impact=!prev||(!impacts.has(c)&&partial)?'待核实':signed(impacts.get(c)||0)+(partial?' *':'');
+  return `<tr><th align="left">${c}</th><td>${quote(prev?.fx,c)}</td><td>${quote(current.fx,c)}${carried}</td><td>${change}</td><td>${impact}</td></tr>`;
+ });
+ return '<h3>汇率与资产折算影响</h3><table width="100%" cellpadding="4" style="font-size:12px;text-align:right"><tr><th>币种</th><th>前日日终</th><th>本日日终</th><th>涨跌幅</th><th>资产影响（元）</th></tr>'+rows.join('')+
+  '</table><small>每单位外币折合人民币，日期为报价日。按账户实际折算率计算，手动估值不自动重估。'+(partial?'* 仅含可核实部分。':'')+'</small>';
+}
 function digestAttribution(day,prevDay,current,prev,esc,signed){
- if(!prev)return '<p>缺少前一日快照，暂不能拆分资产变动。</p>';
+ if(!prev)return digestFxTable(day,current,prev,esc,signed,new Map(),true)+'<p>缺少前一日快照，暂不能拆分资产变动。</p>';
  const books=d=>new Map(db.prepare('SELECT account_id,payload FROM digest_books WHERE day=?').all(d).map(r=>[r.account_id,JSON.parse(r.payload)]));
  const now=books(day),then=books(prevDay);
  const linked=new Set(db.prepare('SELECT account_id FROM investment_books').all().map(b=>b.account_id));
  const prior=new Map(prev.items.map(i=>[i.id,i]));
- const fx=[],prices=[],other=[],missing=new Set();
+ const fx=[],prices=[],other=[],missing=new Set(),impacts=new Map();
+ let fxPartial=false,pricePartial=false;
+ function recordFx(name,cur,from,to,cents){
+  impacts.set(cur,(impacts.get(cur)||0)+cents);
+  fx.push({label:name+' · '+cur+' '+from.toFixed(6)+' → '+to.toFixed(6),cents});
+ }
  function add(list,label,cents){if(cents)list.push({label,cents});}
  for(const item of current.items){
   const {id,name}=item,old=prior.get(id);
@@ -1345,16 +1369,18 @@ function digestAttribution(day,prevDay,current,prev,esc,signed){
   let currencyImpact=0,priceImpact=0;
   if(old&&linked.has(id)){
    const a=then.get(id),b=now.get(id);
-   if(a?.total!==old.cents||b?.total!==item.cents)missing.add(name);
+   const comparable=a?.total===old.cents;
+   if(!comparable){pricePartial=true;missing.add(name);}
+   if(b?.total!==item.cents){fxPartial=pricePartial=true;missing.add(name);}
    else{
     const exposure=new Map(Object.entries(b.cash));
-    const earlier=new Map(a.positions.map(p=>[p.id,p]));
+    const earlier=new Map(comparable?a.positions.map(p=>[p.id,p]):[]);
     for(const p of b.positions){
      const cur=p.currency,q=earlier.get(p.id);
      exposure.set(cur,(exposure.get(cur)||0)+p.price*p.quantity);
      if(!q||q.price===p.price)continue;
      if(!q.close||!p.close||q.day>=p.day||q.currency!==cur||!(a.rates[cur]>0)){
-      missing.add(name+' · '+p.name);continue;
+      pricePartial=true;missing.add(name+' · '+p.name);continue;
      }
      const change=moneyCents(Math.min(p.quantity,q.quantity)*(p.price-q.price)*a.rates[cur]);
      priceImpact+=change;
@@ -1362,17 +1388,18 @@ function digestAttribution(day,prevDay,current,prev,esc,signed){
     }
     for(const [cur,value] of exposure){
      if(!value||cur==='CNY')continue;
-     if(!(a.rates[cur]>0&&b.rates[cur]>0)){missing.add(name+' '+cur);continue;}
-     const impact=moneyCents(value*b.rates[cur])-moneyCents(value*a.rates[cur]);
+     const from=comparable?a.rates[cur]:prev.fx?.rates?.[cur],to=b.rates[cur];
+     if(!(from>0&&to>0)){fxPartial=true;missing.add(name+' '+cur);continue;}
+     const impact=moneyCents(value*to)-moneyCents(value*from);
      currencyImpact+=impact;
-     add(fx,name+' · '+cur+' '+a.rates[cur]+' → '+b.rates[cur],impact);
+     recordFx(name+(comparable?'':'（按前日参考汇率估算）'),cur,from,to,impact);
     }
    }
   }else if(old&&item.currency!=='CNY'&&item.currency){
    if(item.fx_mode==='auto'&&old.fx_mode==='auto'&&item.currency===old.currency&&old.fx_rate>0&&item.fx_rate>0){
     currencyImpact=item.cents-moneyCents(item.original_value*old.fx_rate);
-    add(fx,name+' · '+item.currency+' '+old.fx_rate+' → '+item.fx_rate,currencyImpact);
-   }else if(delta)missing.add(name);
+    recordFx(name,item.currency,old.fx_rate,item.fx_rate,currencyImpact);
+   }else if(item.fx_mode==='auto'){fxPartial=true;missing.add(name);}
   }
   add(other,name+(old?'':'（新增）'),delta-currencyImpact-priceImpact);
  }
@@ -1382,8 +1409,8 @@ function digestAttribution(day,prevDay,current,prev,esc,signed){
   const lines=rows.sort((a,b)=>Math.abs(b.cents)-Math.abs(a.cents)).map(r=>esc(r.label)+'　'+signed(r.cents));
   return '<p><b>'+label+'　'+(partial&&!rows.length?'数据不足':signed(sum)+(partial?'（可拆分部分）':''))+'</b>'+(lines.length?'<br>'+lines.join('<br>'):'')+'</p>';
  };
- return '<h3>总资产变动　'+signed(current.total-prev.total)+'</h3>'+
-  block('汇率影响',fx,missing.size)+block('股价影响',prices,missing.size)+block('其他及未拆分',other)+
+ return digestFxTable(day,current,prev,esc,signed,impacts,fxPartial)+'<h3>总资产变动　'+signed(current.total-prev.total)+'</h3>'+
+  block('汇率影响',fx,fxPartial)+block('股价影响',prices,pricePartial)+block('其他及未拆分',other)+
   (missing.size?'<p>无法完整拆分：'+[...missing].map(esc).join('、')+'。缺少可比持仓、收盘价或汇率，差额计入其他。</p>':'')+
   '<small>汇率按期末外币余额（含证券和现金）重估。股价按两日较小持仓量、前日汇率及账本收盘价差估算。交易、现金变化、手动估值和舍入差额计入其他。</small>';
 }
@@ -1425,7 +1452,7 @@ function assetDigest(day){
   if(!Number.isSafeInteger(debt)||debt!==moneyCents(snap.totals.CNY.liabilities))throw Error('负债快照金额不一致');
   const total=items.reduce((n,i)=>n+i.cents,0);
   if(!Number.isSafeInteger(total)||total!==moneyCents(snap.totals.CNY.assets))throw Error('快照金额不一致');
-  return {items,total,debts,debt,net:total-debt};
+  return {items,total,debts,debt,net:total-debt,fx:digestRates(d,snap.fx)};
  };
  const prevDay=changeDay(day,-1),current=load(day),prev=load(prevDay);
  if(!current)return null;
