@@ -1,6 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite'),db=new DatabaseSync(':memory:');
 const {Duplex}=require('node:stream');
+db.exec("CREATE TABLE fx_history(quoted_on TEXT PRIMARY KEY,usd_cny REAL,hkd_cny REAL,fetched_at TEXT)");
 db.exec('CREATE TABLE daily_snapshots(day TEXT PRIMARY KEY,payload TEXT)');
 db.exec(`
 CREATE TABLE investment_books(account_id INTEGER);
@@ -75,6 +76,27 @@ for(const [d,a,b] of [[10,60,40],[11,80,40],[12,90,50],[13,100,80],[14,100,90]])
  assert.match(sale,/暂无负债/);assert(!sale.includes('波动提醒】'));
  snap('2026-12-19',110,7.1,500,0);
  assert.match(ctx.assetDigest('2026-12-19'),/无法完整拆分：美股账户/);
+
+ // Historical quote fallback respects the Beijing cutoff. Same quote on weekends
+ // remains visible even when no FX changes were recorded on any account.
+ db.exec(`INSERT INTO fx_history VALUES
+ ('2026-12-16',7,0.9,'2026-12-16T12:00:00.000Z'),
+ ('2026-12-17',7.1,0.891,'2026-12-17T12:00:00.000Z'),
+ ('2026-12-18',8,1,'2026-12-18T16:01:00.000Z')`);
+ const rates=ctx.assetDigest('2026-12-17');
+ for(const t of ['USD','HKD','7.100000','0.891000','+1.429%','-1.000%','历史参考','<td>+24.00</td>'])assert(rates.includes(t),t);
+ const weekend=ctx.assetDigest('2026-12-18');
+ for(const t of ['沿用','持平','汇率影响　0.00','美股账户 · USD 7.100000 → 7.100000'])assert(weekend.includes(t),t);
+ assert(!weekend.includes('8.000000'));
+ db.exec(`UPDATE daily_snapshots SET payload=json_set(payload,'$.fx',json('{"quotedAt":"2026-12-17","rates":{"USD":7.1,"HKD":0.899}}')) WHERE day='2026-12-17'`);
+ assert.match(ctx.assetDigest('2026-12-17'),/0.899000/);
+ db.exec(`UPDATE digest_books SET payload=json_set(payload,'$.positions[0].close',0) WHERE day='2026-12-17'`);
+ assert.match(ctx.assetDigest('2026-12-17'),/汇率影响　\+24.00<.*股价影响　数据不足/);
+ db.exec("DELETE FROM digest_books WHERE day='2026-12-16'");
+ const estimated=ctx.assetDigest('2026-12-17');
+ assert(estimated.includes('按前日参考汇率估算')&&estimated.includes('汇率影响　+24.00'));
+ assert.match(ctx.assetDigest('2026-12-19'),/汇率影响　0.00（可拆分部分）/);
+ assert.match(ctx.assetDigest('2026-12-10'),/汇率与资产折算影响/);
 
  assert.equal(save({recipient:'b@example.com',secret:''}),undefined);
  await ctx.dailyDigest(at('12T10:00'));assert.equal(sent.length,1);
