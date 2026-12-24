@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
  const u=new URL(url);if(p.multi){const markets={'AAPL':['NASDAQ','USD'],'600519':['SSE','CNY'],'000001':['SZSE','CNY'],'00700':['HKEX','HKD'],'IBM':['NYSE','USD']};const m=markets[u.searchParams.get('symbol')];if(!m||u.searchParams.get('exchange')!==m[0]||u.searchParams.get('end_date')!==p.target+' 23:59:59'||u.searchParams.get('adjust')!=='none')throw Error('wrong code, exchange or target');return {ok:true,json:async()=>({meta:{symbol:u.searchParams.get('symbol'),exchange:m[0],currency:m[1]},values:[{datetime:p.today,close:'999'},{datetime:p.target,close:'17'}]})};}if(u.pathname!=='/time_series'||u.searchParams.get('interval')!=='1day'||u.searchParams.get('adjust')!=='none')throw Error('unexpected quote request');return {ok:true,json:async()=>({meta:{symbol:u.searchParams.get('symbol'),exchange:u.searchParams.get('exchange'),currency:p.currency||'USD'},values:p.values||[{datetime:p.datetime,close:p.price}]})};};
  """)
  with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
- env={**os.environ,'PORT':str(port),'APP_PASSWORD':secrets.token_urlsafe(24),'HENGZI_MARKET_API_KEY':'test-key-never-returned'}
+ env={**os.environ,'PORT':str(port),'APP_PASSWORD':secrets.token_urlsafe(24),'HENGZI_MARKET_API_KEY':secrets.token_urlsafe(24)}
  cookie='';proc=None
  today=datetime.now(ZoneInfo('Asia/Shanghai')).date().isoformat()
  now=datetime.now(timezone.utc).replace(microsecond=0)
@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as tmp:
   except HTTPError as error:response=error
   with response:
    data=json.loads(response.read());assert response.status==expected,(path,response.status,data)
-   assert 'test-key-never-returned' not in json.dumps(data)
+   assert not env['HENGZI_MARKET_API_KEY'] or env['HENGZI_MARKET_API_KEY'] not in json.dumps(data)
    return data,response.headers
  def start():
   global proc,cookie

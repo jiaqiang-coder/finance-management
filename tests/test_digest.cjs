@@ -25,7 +25,7 @@ function connect(opts){
  return socket;
 }
 const src=fs.readFileSync('server.js','utf8');
-const ctx=vm.createContext({require:n=>n==='node:tls'?{connect}:require(n),db,APP_PASSWORD:crypto.randomUUID(),crypto,Buffer,Date,setTimeout,clearTimeout,closeTrendDays(){},invReplay:()=>({positions:[1,2,3,4,5].map(security_id=>({security_id,quantity:security_id===4?0:5}))})});
+const ctx=vm.createContext({require:n=>n==='node:tls'?{connect}:require(n),db,APP_PASSWORD:crypto.randomUUID(),crypto,Buffer,Date,setTimeout,clearTimeout,closeTrendDays(){},invDailyQuotes:async()=>{},invQuotePending:null,invReplay:()=>({positions:[1,2,3,4,5].map(security_id=>({security_id,quantity:security_id===4?0:5}))})});
 function load(){
  vm.runInContext(src.slice(src.indexOf('function shanghaiDay'),src.indexOf('\n',src.indexOf('function shanghaiDay')))+
  src.slice(src.indexOf('const DAY_MS'),src.indexOf('const stampSql'))+
@@ -36,7 +36,7 @@ db.exec(src.slice(src.indexOf('CREATE TABLE IF NOT EXISTS digest_books'),src.ind
 db.exec(`INSERT INTO digest_closes VALUES(1,'2026-12-17',103,'2026-12-16',100),(2,'2026-12-17',1,'2026-12-16',1),(3,'2026-12-17',95,'2026-12-16',100),(5,'2026-12-16',99,'2026-12-15',111)`);
 load();
 const at=s=>Date.parse('2026-12-'+s+'+08:00');
-const settings={revision:'',sender:'sender@qq.com',recipient:'a@example.com',secret:'private-test',enabled:true};
+const settings={revision:'',sender:'sender@qq.com',recipient:'a@example.com',secret:crypto.randomUUID(),enabled:true};
 const save=(patch={},now=at('12T07:00'))=>ctx.saveDigest({...settings,revision:ctx.digestStatus().revision,...patch},now);
 const account=(id,value_cny)=>({id,kind:'asset',category:'存款',name:'账户<'+id+'>',value_cny});
 for(const [d,a,b] of [[10,60,40],[11,80,40],[12,90,50],[13,100,80],[14,100,90]]){
@@ -67,8 +67,12 @@ for(const [d,a,b] of [[10,60,40],[11,80,40],[12,90,50],[13,100,80],[14,100,90]])
  };
  snap('2026-12-16',100,7,770,200);book('2026-12-16',10,7,770);
  snap('2026-12-17',110,7.1,923,0);book('2026-12-17',12,7.1,923);
+ const moves=ctx.digestMoves('2026-12-17',String);
+ for(const t of ['【波动提醒】','+3.00%','-5.00%','上涨 1　下跌 1　持平 1　待更新 1','休市或尚未更新'])assert(moves.includes(t),t);
+ assert(!moves.includes('清仓证券'));
+ db.exec("DELETE FROM digest_closes WHERE security_id=3");
  const result=ctx.assetDigest('2026-12-17');
- for(const t of ['汇率影响　+24.00','股价影响　+140.00','其他及未拆分　+70.00','总资产变动　+234.00','贷款（已移出）','美股甲 ABC','净资产</th><td>1,704.00','+434.00','【波动提醒】','+3.00%','-5.00%','上涨 1　下跌 1　持平 1　待更新 1','休市或尚未更新'])assert(result.includes(t),t);
+ for(const t of ['汇率影响　+24.00','股价影响　+140.00','其他及未拆分　+70.00','总资产变动　+234.00','贷款（已移出）','美股甲 ABC','净资产</th><td>1,704.00','+434.00'])assert(result.includes(t),t);
  assert(!result.includes('清仓证券'));
  snap('2026-12-18',110,7.1,497,0);book('2026-12-18',12,7.1,497,5);
  const sale=ctx.assetDigest('2026-12-18');
@@ -132,5 +136,35 @@ for(const [d,a,b] of [[10,60,40],[11,80,40],[12,90,50],[13,100,80],[14,100,90]])
  assert.equal((await copy(snapshot.revision)).status,429);assert.equal(sent.length,count+1);
  assert.deepEqual(ctx.digestStatus(),snapshot);
  assert.match(Buffer.from(sent.at(-1)[7].split('\r\n\r\n')[1],'base64').toString(),/持仓涨跌/);
+ // Both midnight snapshots have yesterday's stale marks. The morning refresh
+ // supplies local closes, while the day after the cutoff must never leak in.
+ for(const d of ['2026-12-22','2026-12-23']){
+  snap(d,10,7,880,50);
+  const positions=[['HKD',100],['CNY',20],['USD',10]].map(([currency,price],i)=>({
+   currency,price,id:i+1,quantity:10,name:'测试'+i,symbol:'T'+i,close:true,day:'2026-12-21'
+  }));
+  // 900 HKD equivalent + 200 CNY + 700 USD equivalent minus 920 cash.
+  db.prepare('INSERT INTO digest_books VALUES(?,?,?)').run(d,2,JSON.stringify({total:88000,cash:{CNY:-920},rates:{CNY:1,USD:7,HKD:0.9},positions}));
+ }
+ db.exec("INSERT INTO digest_market_prices VALUES(3,'2026-12-24',999)");
+ const raw=()=>JSON.stringify(db.prepare("SELECT payload FROM daily_snapshots WHERE day>='2026-12-22'").all())+JSON.stringify(db.prepare("SELECT payload FROM digest_books WHERE day>='2026-12-22'").all());
+ const original=raw();
+ ctx.invDailyQuotes=async now=>{
+  assert.equal(now,at('24T09:00'));
+  ctx.invQuotePending=new Promise(resolve=>setImmediate(()=>{
+   for(const [id,price,prior] of [[1,102,101],[2,23,22],[3,12,11]])
+    db.prepare("INSERT OR REPLACE INTO digest_closes VALUES(?,'2026-12-23',?,'2026-12-22',?)").run(id,price,prior);
+   resolve();
+  }));
+ };
+ await ctx.dailyDigest(at('24T09:00'));
+ assert.equal(sent.length,count+2);
+ const report=Buffer.from(sent.at(-1)[7].split('\r\n\r\n')[1],'base64').toString();
+ for(const t of ['2026-12-23 交易日','较 2026-12-22','总资产</th><td>1,138.00','净资产</th><td>1,088.00','股价影响　+89.00','其他及未拆分　0.00','上涨 3','USD 11 → 12','HKD 101 → 102','CNY 22 → 23'])assert(report.includes(t),t);
+ assert.equal(raw(),original);
+ assert.equal(ctx.assetDigest('2026-12-23'),report);
+ db.exec("UPDATE digest_closes SET day='2026-12-22',price=11,prev_day='2026-12-21',prev_price=10 WHERE security_id=3");
+ const delayed=ctx.assetDigest('2026-12-23');
+ assert(delayed.includes('沿用2026-12-22收盘价')&&delayed.includes('股价影响　+19.00'));
  console.log('PASS digest: encrypted settings, 09:00 Shanghai, recipient changes, daily comparisons, duplicate prevention, retry and disable');
 })().catch(e=>{console.error(e);process.exitCode=1});

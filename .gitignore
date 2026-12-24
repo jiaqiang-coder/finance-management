@@ -9,3 +9,13 @@ data/
 !.env.example
 *.log
 .DS_Store
+__pycache__/
+*.pyc
+*.pem
+*.key
+*.p12
+*.pfx
+*.csv
+*.xlsx
+*.bak
+*.sql

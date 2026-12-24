@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 time.sleep(.05)
         call('export/transactions.csv', expected=401)
         call('ledger/interpret', {'text': '昨天午饭花了48元'}, expected=401)
-        call('login', {'password': 'incorrect'}, expected=401)
+        call('login', {'password': secrets.token_urlsafe(24)}, expected=401)
         _, headers = call('login', {'password': password})
         cookie = headers['Set-Cookie'].split(';')[0]
         today = datetime.now(ZoneInfo('Asia/Shanghai')).date().isoformat()

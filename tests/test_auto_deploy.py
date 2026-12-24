@@ -28,6 +28,22 @@ def archive(extra=None):
 
 
 class DeployTests(unittest.TestCase):
+    def test_read_only_token_scope(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(agent, 'STATE', Path(tmp)), patch.object(agent.urllib.request,'urlopen') as urlopen:
+            token = Path(tmp) / 'github-token'
+            token.write_text('fixture')
+            token.chmod(0o600)
+            urlopen.return_value.__enter__.return_value.read.return_value = b'ok'
+            for url, allowed in [('https://api.github.com/repos/'+agent.REPO+'/tarball/'+SHA, True),
+                                 ('http://127.0.0.1:4173/', False), ('https://api.github.com/repos/other/project/',False)]:
+                agent.request(url)
+                req = urlopen.call_args.args[0]
+                self.assertEqual(req.has_header('Authorization'),allowed)
+                self.assertNotIn('Authorization',req.headers)
+            token.chmod(0o644)
+            with self.assertRaises(RuntimeError):
+                agent.request('https://api.github.com/repos/'+agent.REPO+'/commits/main')
+
     def test_requires_current_main_success_and_latest_run(self):
         success = dict(head_sha=SHA, head_branch='main', event='push', status='completed', conclusion='success')
         self.assertEqual(agent.select_candidate(SHA, [success]), SHA)

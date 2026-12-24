@@ -5,6 +5,7 @@
   "description": "衡资个人资产与现金流管理应用",
   "scripts": {
     "start": "node server.js",
+    "pretest": "python3 scripts/check-secrets.py",
     "check": "node --check server.js && node --check public/app.js",
     "test": "node --check server.js && node --check public/app.js && node tests/test_digest.cjs && node tests/test_frontend.cjs && node tests/test_trend.cjs && python3 tests/test_persistence.py && python3 tests/test_fx.py && python3 tests/test_budgets.py && python3 tests/test_ledger_csv.py && python3 tests/test_investments.py && node tests/test_investment_schedule.cjs && python3 tests/test_assistant.py"
   },

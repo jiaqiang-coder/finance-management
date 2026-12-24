@@ -1,10 +1,11 @@
+import secrets
 from pathlib import Path
 import tempfile,shutil,subprocess,os,json,time,urllib.request,urllib.error,datetime,zoneinfo
 source=Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as tmp:
  app=Path(tmp)/'app';shutil.copytree(source,app,ignore=shutil.ignore_patterns('.git','data','node_modules','qa-mobile.html'))
  (app/'no-network.cjs').write_text("global.fetch=async()=>{throw Error('offline-test')}")
- env=os.environ.copy();env.update(PORT='14176',APP_PASSWORD='budget-test-only');cookie=None
+ env=os.environ.copy();env.update(PORT='14176',APP_PASSWORD=secrets.token_urlsafe(24));cookie=None
  def call(path,data=None,method=None,auth=True):
   r=urllib.request.Request('http://127.0.0.1:14176/app/fm/api/'+path,data=None if data is None else json.dumps(data).encode(),method=method,headers={'Content-Type':'application/json',**({'Cookie':cookie} if auth and cookie else {})})
   try:
@@ -16,7 +17,7 @@ with tempfile.TemporaryDirectory() as tmp:
   for _ in range(100):
    try:call('session',auth=False);break
    except OSError:time.sleep(.02)
-  _,_,h=call('login',{'password':'budget-test-only'},auth=False);cookie=h['Set-Cookie'].split(';')[0];return p
+  _,_,h=call('login',{'password':env['APP_PASSWORD']},auth=False);cookie=h['Set-Cookie'].split(';')[0];return p
  p=start()
  try:
   data={'category':'日常消费','monthlyLimit':100,'warningThreshold':.9}

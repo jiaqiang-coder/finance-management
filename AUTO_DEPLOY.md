@@ -8,7 +8,7 @@
 4. 备份四个运行时文件和 SQLite 数据库；短暂停止 hengzi-fm，写入代码，启动后检查登录页、JS 内容与匿名 API 的401保护。
 5. 失败则恢复旧代码、重启并检查。不自动恢复数据库，避免覆盖部署窗口内的新记录；数据库备份保留供人工恢复。
 
-不需要 GitHub SSH 登录服务器、SSH 私钥、阿里云 AccessKey 或 GitHub Token。只支持当前这个公开仓库。服务器必须能访问 api.github.com、raw.githubusercontent.com 和 codeload.github.com。
+公开仓库可以匿名拉取。私有仓库需要只读凭据。服务器必须能访问 api.github.com、raw.githubusercontent.com 和 codeload.github.com。
 
 ## 一次性安装
 
@@ -75,3 +75,21 @@ sudo systemctl enable --now hengzi-auto-deploy.timer
 ## 测试
 
 GitHub 托管的 Ubuntu runner 使用 Node 24 和 Python3，运行 npm test、安装脚本语法检查、tests/test_auto_deploy.py。不在生产服务器安装 GitHub self-hosted runner，不执行来自PR分支的部署任务。
+
+
+## 切换到私有仓库
+
+旧版服务不会自行升级部署脚本。切换前在 GitHub 创建仅限此仓库的细粒度令牌，Contents 和 Actions 只读，设置有效期。通过服务器安全终端以 root 执行以下命令。使用已核验版本的本地仓库目录，不要在聊天、仓库、命令参数或日志中粘贴令牌。
+
+```bash
+install -d -m 700 /opt/hengzi-deploy
+install -m 600 /dev/null /opt/hengzi-deploy/github-token
+read -rsp 'GitHub token: ' token; echo
+printf '%s' "$token" > /opt/hengzi-deploy/github-token
+unset token
+bash scripts/install-auto-deploy.sh "$(git rev-parse HEAD)"
+systemctl start hengzi-auto-deploy.service
+journalctl -u hengzi-auto-deploy.service -n 10
+```
+
+确认服务检查成功后再切换可见性，并再次运行检查。若凭据失效，已运行版本继续提供服务，自动更新暂停。到期前替换凭据。
