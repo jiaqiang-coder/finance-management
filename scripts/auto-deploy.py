@@ -31,6 +31,15 @@ def log(message):
 
 def request(url, limit=16_000_000, timeout=25):
     req = urllib.request.Request(url, headers={'User-Agent': 'hengzi-deploy/1', 'Accept': 'application/vnd.github+json'})
+    token_file = STATE / 'github-token'
+    if url.startswith('https://api.github.com/repos/' + REPO + '/') and token_file.exists():
+        if token_file.stat().st_mode & 0o077:
+            raise RuntimeError('Restrict github-token to owner access')
+        token = token_file.read_text().strip()
+        if not token or any(c.isspace() for c in token):
+            raise RuntimeError('Invalid GitHub token file')
+        # Unredirected headers stay on the initial API request, never on archive redirects.
+        req.add_unredirected_header('Authorization', 'Bearer ' + token)
     with urllib.request.urlopen(req, timeout=timeout) as response:
         body = response.read(limit + 1)
         if len(body) > limit:
@@ -175,7 +184,7 @@ def main():
         if not select_candidate(head, runs):
             log('WAITING: current main has no successful push CI: ' + head)
             return
-        archive = request('https://codeload.github.com/' + REPO + '/tar.gz/' + head)
+        archive = request('https://api.github.com/repos/' + REPO + '/tarball/' + head)
         release = extract_release(archive)
         # Recheck after download; a newer push must get its own successful CI.
         if github('git/ref/heads/main')['object']['sha'] != head:
@@ -188,5 +197,5 @@ if __name__ == '__main__':
     try:
         main()
     except Exception as error:
-        log('FAILED: ' + str(error))
+        log('FAILED: ' + type(error).__name__ + ' ' + str(getattr(error, 'code', '')))
         raise SystemExit(1)

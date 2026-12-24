@@ -87,52 +87,7 @@ db.exec(`
   );
 `);
 
-function seed() {
-  const existing = db.prepare('SELECT COUNT(*) AS count FROM accounts').get().count;
-  if (existing) return;
-  const insertAccount = db.prepare(`
-    INSERT INTO accounts (name, kind, category, currency, value_cny, original_value, update_method, note)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  const accounts = [
-    ['上海自住房', 'asset', '房产', 'CNY', 5200000, 5200000, '手动估值', '最近估值 2026-10-01'],
-    ['A股 · 中信证券', 'asset', '股票', 'CNY', 1142680, 1142680, '行情更新', '8 个持仓'],
-    ['美股 · IBKR', 'asset', '股票 / 期权', 'USD', 962440, 135200, '行情更新', '含期权 3 份'],
-    ['基金组合', 'asset', '基金', 'CNY', 842630, 842630, '净值更新', '场内外共 12 只'],
-    ['支付宝余额', 'asset', '支付账户', 'CNY', 26380, 26380, '账单导入', '最近同步今天'],
-    ['招商银行', 'asset', '银行存款', 'CNY', 408000, 408000, '账单导入', '工资与日常结算'],
-    ['公积金账户', 'asset', '受限资产', 'CNY', 284210, 284210, '手动更新', '每月计提'],
-    ['对外贷款', 'asset', '债权', 'CNY', 180000, 180000, '还款计划', '剩余本金'],
-    ['房贷 · 建设银行', 'liability', '长期负债', 'CNY', 2274600, 2274600, '还款计划', '剩余 218 期'],
-    ['招商信用卡', 'liability', '流动负债', 'CNY', 9180, 9180, '账单导入', '4 天后还款']
-  ];
-  for (const row of accounts) insertAccount.run(...row);
 
-  const accountIds = Object.fromEntries(db.prepare('SELECT id, name FROM accounts').all().map(row => [row.name, row.id]));
-  const insertTransaction = db.prepare(`
-    INSERT INTO transactions
-      (occurred_on, merchant, category, account_id, type, amount, expense_amount, principal_amount, interest_amount, currency, note, fingerprint)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  const transactions = [
-    ['2026-10-28', '盒马鲜生', '日常消费', accountIds['支付宝余额'], 'expense', -286.4, 286.4, 0, 0, 'CNY', '家庭采购'],
-    ['2026-10-27', '基金分红', '投资收入', accountIds['招商银行'], 'income', 1248, 0, 0, 0, 'CNY', '红利指数基金'],
-    ['2026-10-25', '建设银行房贷', '居住', accountIds['招商银行'], 'repayment', -12160, 3950, 8210, 3950, 'CNY', '本金与利息拆分'],
-    ['2026-10-24', '招商信用卡还款', '账户转账', accountIds['招商银行'], 'transfer', -8426, 0, 0, 0, 'CNY', '不计入收支'],
-    ['2026-10-22', '房屋租金', '居住', accountIds['招商银行'], 'expense', -5200, 5200, 0, 0, 'CNY', '人才公寓'],
-    ['2026-10-15', '工资收入', '工资', accountIds['招商银行'], 'income', 42800, 0, 0, 0, 'CNY', '十月工资'],
-    ['2026-10-12', '滴滴出行', '交通出行', accountIds['支付宝余额'], 'expense', -86, 86, 0, 0, 'CNY', ''],
-    ['2026-10-08', '家庭聚餐', '日常消费', accountIds['招商信用卡'], 'expense', -868, 868, 0, 0, 'CNY', '']
-  ];
-  for (const row of transactions) {
-    const fingerprint = crypto.createHash('sha256').update([row[0], row[1], row[5], row[3]].join('|')).digest('hex');
-    insertTransaction.run(...row, fingerprint);
-  }
-
-  const insertBudget = db.prepare('INSERT INTO budgets (category, monthly_limit, warning_threshold) VALUES (?, ?, ?)');
-  [['居住', 19000, .9], ['日常消费', 8000, .9], ['交通出行', 3000, .9], ['其他', 1500, .9]].forEach(row => insertBudget.run(...row));
-}
-// 演示数据初始化已禁用
 
 
 // Daily official ECB reference rates. Existing accounts keep manual valuation mode.
@@ -592,6 +547,7 @@ db.exec(`
  CREATE TABLE IF NOT EXISTS investment_quotes(security_id INTEGER PRIMARY KEY REFERENCES investment_securities(id),price REAL NOT NULL,quoted_at TEXT NOT NULL,source TEXT NOT NULL,received_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS digest_books(day TEXT,account_id INTEGER,payload TEXT NOT NULL,PRIMARY KEY(day,account_id));
  CREATE TABLE IF NOT EXISTS digest_closes(security_id INTEGER PRIMARY KEY,day TEXT,price REAL,prev_day TEXT,prev_price REAL);
+ CREATE TABLE IF NOT EXISTS digest_market_prices(security_id INTEGER,day TEXT,price REAL NOT NULL,PRIMARY KEY(security_id,day));
  CREATE TABLE IF NOT EXISTS investment_values(day TEXT NOT NULL,account_id INTEGER NOT NULL,amount REAL,PRIMARY KEY(day,account_id));
  CREATE TABLE IF NOT EXISTS investment_imports(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS investment_daily_sync(day TEXT PRIMARY KEY,status TEXT NOT NULL,attempts INTEGER NOT NULL,attempted_ms INTEGER NOT NULL);
@@ -827,6 +783,7 @@ async function invRefreshQuotes(){
   await Promise.all(Array.from({length:Math.min(6,securities.length)},worker));
   return invAtomic(()=>{
    const save=db.prepare('INSERT INTO investment_quotes VALUES (?,?,?,?,?) ON CONFLICT(security_id) DO UPDATE SET price=excluded.price,quoted_at=excluded.quoted_at,source=excluded.source,received_at=excluded.received_at');
+   const cache=db.prepare('INSERT OR REPLACE INTO digest_market_prices VALUES(?,?,?)');
    let updated=0;
    for(const {s,prior,bar} of results){
     if(quotes.get(s.id)?.received_at!==prior?.received_at||
@@ -835,6 +792,8 @@ async function invRefreshQuotes(){
      errors.push(s.symbol);continue;
     }
     const price=Number(Number(bar.close).toPrecision(7));
+    cache.run(s.id,bar.datetime,price);
+    if(bar.prevDay&&bar.prevPrice>0)cache.run(s.id,bar.prevDay,bar.prevPrice);
     db.prepare('INSERT OR REPLACE INTO digest_closes VALUES(?,?,?,?,?)').run(s.id,bar.datetime,price,bar.prevDay,bar.prevPrice);
     save.run(s.id,price,bar.datetime,bar.source,new Date().toISOString());
     updated++;
@@ -1349,10 +1308,10 @@ function digestFxTable(day,current,prev,esc,signed,impacts,partial){
  return '<h3>汇率与资产折算影响</h3><table width="100%" cellpadding="4" style="font-size:12px;text-align:right"><tr><th>币种</th><th>前日日终</th><th>本日日终</th><th>涨跌幅</th><th>资产影响（元）</th></tr>'+rows.join('')+
   '</table><small>每单位外币折合人民币，日期为报价日。按账户实际折算率计算，手动估值不自动重估。'+(partial?'* 仅含可核实部分。':'')+'</small>';
 }
-function digestAttribution(day,prevDay,current,prev,esc,signed){
+function digestAttribution(current,prev,esc,signed){
+ const day=current.day;
  if(!prev)return digestFxTable(day,current,prev,esc,signed,new Map(),true)+'<p>缺少前一日快照，暂不能拆分资产变动。</p>';
- const books=d=>new Map(db.prepare('SELECT account_id,payload FROM digest_books WHERE day=?').all(d).map(r=>[r.account_id,JSON.parse(r.payload)]));
- const now=books(day),then=books(prevDay);
+ const now=current.books,then=prev.books;
  const linked=new Set(db.prepare('SELECT account_id FROM investment_books').all().map(b=>b.account_id));
  const prior=new Map(prev.items.map(i=>[i.id,i]));
  const fx=[],prices=[],other=[],missing=new Set(),impacts=new Map();
@@ -1414,9 +1373,10 @@ function digestAttribution(day,prevDay,current,prev,esc,signed){
   (missing.size?'<p>无法完整拆分：'+[...missing].map(esc).join('、')+'。缺少可比持仓、收盘价或汇率，差额计入其他。</p>':'')+
   '<small>汇率按期末外币余额（含证券和现金）重估。股价按两日较小持仓量、前日汇率及账本收盘价差估算。交易、现金变化、手动估值和舍入差额计入其他。</small>';
 }
-function digestMoves(day,esc){
+function digestMoves(day,esc,positions){
  const held=new Set();
- for(const book of db.prepare('SELECT account_id FROM active_books').all()){
+ if(positions)for(const p of positions)held.add(p.id);
+ else for(const book of db.prepare('SELECT account_id FROM active_books').all()){
   for(const p of invReplay(book.account_id).positions)if(p.quantity>0)held.add(p.security_id);
  }
  if(!held.size)return '<h3>持仓涨跌</h3><p>暂无持仓</p>';
@@ -1439,7 +1399,49 @@ function digestMoves(day,esc){
  return '<h3>持仓涨跌 · '+day+'</h3><p>上涨 '+up.length+'　下跌 '+down.length+'　持平 '+flat.length+'　待更新 '+pending.length+'</p>'+
   list('上涨',up)+list('下跌',down)+list('持平',flat)+
   (pending.length?'<p>休市或尚未更新<br>'+pending.join('<br>')+'</p>':'')+
-  '<small>以发送时持有的股票和 ETF 为准，按交易所当地收盘价与上次收盘价比较，涨跌达到 3% 标记提醒。行情可能晚于账本日终入账，未重复计入上述变动。</small>';
+  '<small>按交易所当地收盘价与上次收盘价比较，涨跌达到 3% 标记提醒。休市或未更新时不重复报告上次涨跌。</small>';
+}
+// Reprice copies only. Keep both days' quantities, cash and FX at their own Beijing cutoffs.
+function digestReprice(day,items){
+ const books=new Map(),warnings=[];
+ const prices=db.prepare(`SELECT day,price FROM (
+   SELECT day,price FROM digest_closes WHERE security_id=?
+   UNION ALL SELECT prev_day,prev_price FROM digest_closes WHERE security_id=?
+   UNION ALL SELECT day,price FROM digest_market_prices WHERE security_id=?
+ ) WHERE day<=? AND price>0 ORDER BY day DESC LIMIT 1`);
+ const records=db.prepare('SELECT payload FROM digest_books WHERE day=? AND account_id=?');
+ const linked=new Set(db.prepare('SELECT account_id FROM investment_books').all().map(b=>b.account_id));
+ let complete=true;
+ for(const item of items){
+  if(!linked.has(item.id))continue;
+  const row=records.get(day,item.id),b=row&&JSON.parse(row.payload);
+  if(b?.total!==item.cents){
+   complete=false;
+   warnings.push(item.name+' 缺少匹配的持仓快照，保留账本金额');
+   continue;
+  }
+  books.set(item.id,b);
+  let adjustment=0;
+  for(const p of b.positions){
+   const bar=prices.get(p.id,p.id,p.id,day);
+   const rate=p.currency==='CNY'?1:b.rates[p.currency];
+   if(bar&&rate>0&&(!p.day||bar.day>=p.day.slice(0,10))){
+    adjustment+=(bar.price-p.price)*p.quantity*rate;
+    Object.assign(p,{price:bar.price,day:bar.day,close:true});
+   }
+   if(!p.close||p.day!==day)warnings.push(p.name+' 沿用'+(p.day||'原')+(p.close?'收盘价':'报价'));
+  }
+  item.cents+=moneyCents(adjustment);
+  b.total=item.cents;
+ }
+ return {books,warnings,complete};
+}
+async function prepareDigestQuotes(now){
+ // Join the scheduled refresh on restart or when a retry overlaps the email job.
+ try{
+  await invDailyQuotes(now);
+  if(invQuotePending)await invQuotePending;
+ }catch{/* Keep the last verified marks and show missing dates in the email. */}
 }
 function assetDigest(day){
  const load=d=>{
@@ -1452,7 +1454,9 @@ function assetDigest(day){
   if(!Number.isSafeInteger(debt)||debt!==moneyCents(snap.totals.CNY.liabilities))throw Error('负债快照金额不一致');
   const total=items.reduce((n,i)=>n+i.cents,0);
   if(!Number.isSafeInteger(total)||total!==moneyCents(snap.totals.CNY.assets))throw Error('快照金额不一致');
-  return {items,total,debts,debt,net:total-debt,fx:digestRates(d,snap.fx)};
+  const marks=digestReprice(d,items);
+  const adjusted=items.reduce((n,i)=>n+i.cents,0);
+  return {day:d,...marks,items,total:adjusted,debts,debt,net:adjusted-debt,fx:digestRates(d,snap.fx)};
  };
  const prevDay=changeDay(day,-1),current=load(day),prev=load(prevDay);
  if(!current)return null;
@@ -1492,11 +1496,13 @@ function assetDigest(day){
   return `<h3>${title}明细</h3>${table}<tr><th align="left">分类 / 账户</th><th>余额</th><th>占总${title}</th><th>日变动（幅度）</th></tr>${rows||'<tr><td colspan="4">暂无'+title+'</td></tr>'}</table>`;
  }
  return `<div style="font:14px/1.6 sans-serif;color:#20373c"><h2>衡资 · 资产负债日报</h2>
- <p>${day} 北京时间日终 · 人民币元 · ${prev?'较 '+prevDay+' 日终':'缺少前一日快照'}</p>
+ <p>${day} 交易日 · 人民币元 · ${prev?'较 '+prevDay+' 估值':'缺少前一日快照'}</p>
  ${table}<tr><th align="left">概览</th><th>余额</th><th>日变动（幅度）</th></tr>
  ${summary('净资产',current.net,prev?.net)}${summary('总资产',current.total,prev?.total)}${summary('总负债',current.debt,prev?.debt,true)}</table>
- ${digestAttribution(day,prevDay,current,prev,esc,signed)}
- ${digestMoves(day,esc)}
+ <p>证券按各市场当地收盘价估值，含次日凌晨收盘的美股。持仓数量、现金、汇率及其他账户按北京时间日终快照。</p>
+ ${[current,prev].filter(x=>x?.warnings.length).map(x=>'<p>'+x.day+' 休市或数据未齐：'+x.warnings.map(esc).join('、')+'</p>').join('')}
+ ${digestAttribution(current,prev,esc,signed)}
+ ${digestMoves(day,esc,current.complete?[...current.books.values()].flatMap(b=>b.positions):null)}
  ${detail('资产',current.items,prev?.items,current.total)}
  ${detail('负债',current.debts,prev?.debts,current.debt,true)}
  <p>分类行是小计。净资产为总资产减去全部负债。前值不为正时仅列变动金额。</p></div>`;
@@ -1551,6 +1557,8 @@ async function dailyDigest(now=Date.now()){
  let state;
  try{
   closeTrendDays(now);
+  await prepareDigestQuotes(now);
+  if(readDigest().revision!==c.revision)throw Error('日报配置已变更');
   const html=assetDigest(day);
   if(html){await sendDigest(c,'衡资资产日报 · '+day,html);state='sent';}
   else state='missing';
@@ -1579,6 +1587,8 @@ async function digestApi(req,res,path){
    if(now-lastDigestCopy<60000)return json(res,429,{error:'一分钟内已提交过补发，请先核对收件箱'});
    if(db.prepare("SELECT 1 FROM digest_jobs WHERE day=? AND status='sending'").get(day))return json(res,409,{error:'定时邮件正在发送，请稍后再试'});
    closeTrendDays(now);
+   await prepareDigestQuotes(now);
+   if(readDigest().revision!==c.revision)return json(res,409,{error:'日报配置已变更，请刷新后再试'});
    const html=assetDigest(day);
    if(!html)return json(res,409,{error:'没有昨日的日终快照，无法补发'});
    lastDigestCopy=now;

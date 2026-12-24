@@ -10,8 +10,13 @@ docker inspect hengzi-fm >/dev/null
 install -d -m 700 /opt/hengzi-deploy /opt/hengzi-backups
 tmpfile="$(mktemp)"
 trap 'rm -f "$tmpfile"' EXIT
+if test -s /opt/hengzi-deploy/github-token; then
+  # Run from a locally verified checkout of the requested revision.
+  cp "$(dirname "$0")/auto-deploy.py" "$tmpfile"
+else
 curl --fail --silent --show-error --location --retry 2 --proto '=https' \
  "https://raw.githubusercontent.com/jiaqiang-coder/finance-management/${ref}/scripts/auto-deploy.py" -o "$tmpfile"
+fi
 python3 - "$tmpfile" <<'PY'
 import sys
 from pathlib import Path
