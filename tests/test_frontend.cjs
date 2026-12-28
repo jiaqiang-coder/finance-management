@@ -193,3 +193,28 @@ assert.equal(shots[2].price,undefined);
 assert.equal(vm.runInContext("shotMatch({symbol:'700'},[{market:'HK',symbol:'00700'}]).symbol",context),'00700');
 assert.equal(vm.runInContext("shotMatch({name:'同名'},[{name:'同名'},{name:'同名'}])",context),null);
 console.log('PASS screenshot local parsing: columns, separators, fractional shares, unknown and ambiguous securities');
+
+;(()=>{
+  // Pure production parser and stress calculation, and primary navigation contract.
+  const model=vm.runInContext("wealthMetrics([{kind:'asset',category:'银行理财',value_cny:100},{kind:'asset',category:'银行存款',value_cny:200},{kind:'asset',category:'股票',currency:'USD',value_cny:50,investment_linked:1},{kind:'liability',category:'房贷',value_cny:40}])",context);
+  assert.equal(model.assets,350);assert.equal(model.net,310);
+  assert.equal(model.groups.find(g=>g.id==='cash').amount,200);
+  assert.equal(model.groups.find(g=>g.id==='fund').amount,100);
+  assert.equal(model.groups.find(g=>g.id==='stock').amount,50);
+  context.__balanceInput='账户名称,类型,分类,机构,归属,人民币余额\n"账户,1",资产,银行存款,测试银行,家庭,"1,234.50"\n负债1,负债,房贷,,,10.00';
+  const parsed=vm.runInContext("parseBalanceText(__balanceInput,{institution:'默认机构',ownerLabel:'本人'})",context);
+  assert.equal(parsed[0].name,'账户,1');assert.equal(parsed[0].amount,'1234.50');assert.equal(parsed[1].kind,'liability');assert.equal(parsed[1].institution,'默认机构');
+  context.__balanceInput='账户名称\t类型\t分类\t人民币余额\t币种\n账户\t资产\t基金\t1\tUSD';
+  assert.throws(()=>vm.runInContext("parseBalanceText(__balanceInput)",context),/外币/);
+  context.__balanceInput='账户名称,类型,分类,人民币余额\n账户,资产,基金,1.001';
+  assert.throws(()=>vm.runInContext("parseBalanceText(__balanceInput)",context),/最多两位/);
+  const stress=vm.runInContext("calculateWealthStress([{kind:'asset',currency:'USD',category:'股票',value_cny:100},{kind:'asset',currency:'CNY',category:'房产',value_cny:200},{kind:'asset',currency:'CNY',category:'基金',value_cny:50},{kind:'liability',currency:'USD',category:'贷款',value_cny:40},{kind:'asset',currency:'CNY',category:'现金',value_cny:1000}],{stock:-20,home:-10,fund:-10,fx:-10})",context);
+  assert.equal(stress.previous,1310);assert.equal(stress.net,1261);assert.equal(stress.delta,-49);assert.equal(stress.marketChange,-45);assert.equal(stress.fxChange,-4);
+  const mainMarkup=fs.readFileSync('public/index.html','utf8');
+  const mainNav=mainMarkup.match(/<nav class="nav" aria-label="家庭财富">[\s\S]*?<\/nav>/)[0];
+  assert.deepEqual([...mainNav.matchAll(/data-view="([^"]+)"/g)].map(m=>m[1]),['dashboard','accounts','transactions','investments','data','ai']);
+  const ids=[...mainMarkup.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length);
+  for(const id of ['youyuAllocation','youyuStressPanel','youyuImportPanel','settingsView','aiView','digestPanel'])assert(ids.includes(id),id);
+  assert(!mainMarkup.includes('unpkg.com/lucide'));
+  console.log('PASS Youyu production UI: six main views, canonical group, decimal CSV parsing, stress calculation, unique IDs and local icons');
+})();
