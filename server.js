@@ -17,6 +17,9 @@ if (!APP_PASSWORD?.trim() ||
   process.exit(1);
 }
 const sessions = new Map();
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+let loginFailures = 0, loginWindowEnds = 0;
+function pruneSessions(now=Date.now()) { for (const [token, session] of sessions) if (now-session.createdAt >= SESSION_TTL_MS) sessions.delete(token); }
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = new DatabaseSync(DB_PATH);
@@ -274,15 +277,28 @@ setInterval(runTrendCut,60000).unref();
 
 
 function parseCookies(req) {
-  return Object.fromEntries((req.headers.cookie || '').split(';').filter(Boolean).map(part => {
+  const cookies = Object.create(null);
+  for (const part of (req.headers.cookie || '').split(';')) {
     const index = part.indexOf('=');
-    return [part.slice(0, index).trim(), decodeURIComponent(part.slice(index + 1))];
-  }));
+    if (index < 1) continue;
+    try { cookies[part.slice(0,index).trim()] = decodeURIComponent(part.slice(index+1)); } catch {}
+  }
+  return cookies;
 }
-
 function isAuthenticated(req) {
+  pruneSessions();
   const token = parseCookies(req).hz_session;
-  return token && sessions.has(token);
+  return Boolean(token && sessions.has(token));
+}
+// Browser mutations must originate from this host; non-browser clients may omit these headers.
+function validMutationOrigin(req) {
+  if (['GET','HEAD','OPTIONS'].includes(req.method)) return true;
+  if (['cross-site','same-site'].includes(req.headers['sec-fetch-site'])) return false;
+  if (!req.headers.origin) return true;
+  try {
+    const origin = new URL(req.headers.origin);
+    return ['http:','https:'].includes(origin.protocol) && origin.host === req.headers.host;
+  } catch { return false; }
 }
 
 function json(res, status, payload) {
@@ -1238,10 +1254,10 @@ async function assistantApi(req,res,pathname){
 function sendStatic(req, res, pathname) {
   const requested = pathname === '/' ? 'index.html' : pathname.replace(/^\//, '');
   const filePath = path.normalize(path.join(PUBLIC_DIR, requested));
-  if (!filePath.startsWith(PUBLIC_DIR) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) return false;
+  if (!filePath.startsWith(PUBLIC_DIR + path.sep) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) return false;
   const ext = path.extname(filePath);
   const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
-  res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream' });
+  res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' ? 'no-store' : 'no-cache' });
   fs.createReadStream(filePath).pipe(res);
   return true;
 }
@@ -1601,17 +1617,89 @@ async function digestApi(req,res,path){
  finally{testingDigest=false;}
 }
 
+// Asynchronous persistence port for the data center. The SQL below belongs to
+// the SQLite adapter only. A future MySQL adapter must preserve these transaction semantics.
+function createDataCenterRepository(database) {
+  database.exec("CREATE TABLE IF NOT EXISTS youyu_account_sources (account_id INTEGER PRIMARY KEY REFERENCES accounts(id), institution TEXT NOT NULL DEFAULT '', owner_label TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS youyu_source_events (request_id TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id), action TEXT NOT NULL CHECK(action IN ('metadata','reconcile')), fingerprint TEXT NOT NULL, before_json TEXT NOT NULL, after_json TEXT NOT NULL, observed_at TEXT NOT NULL); CREATE INDEX IF NOT EXISTS youyu_events_account_time ON youyu_source_events(account_id,action,observed_at);");
+  const select = "SELECT a.id,a.name,a.kind,a.category,a.currency,a.value_cny,a.original_value,a.fx_mode,a.fx_rate,a.fx_updated_at,a.updated_at,COALESCE(s.institution,'') AS institution,COALESCE(s.owner_label,'') AS owner_label,s.updated_at AS source_updated_at,b.account_id IS NOT NULL AS investment_linked,(SELECT MAX(e.observed_at) FROM youyu_source_events e WHERE e.account_id=a.id AND e.action='reconcile') AS last_reconciled,(SELECT COUNT(*) FROM youyu_source_events e WHERE e.account_id=a.id) AS event_count FROM active_accounts a LEFT JOIN youyu_account_sources s ON s.account_id=a.id LEFT JOIN investment_books b ON b.account_id=a.id";
+  const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  function map(row) { return {...row, version:hash(row), can_reconcile: row.currency==='CNY' && !row.investment_linked}; }
+  function get(id) { const row=database.prepare(select+' WHERE a.id=?').get(id); return row ? map(row) : null; }
+  function fail(message,status=400) { const error=Error(message); error.status=status; throw error; }
+  return {
+    async list() { return database.prepare(select+' ORDER BY a.kind,a.value_cny DESC,a.id').all().map(map); },
+    async apply(id,input) {
+      if (!Number.isSafeInteger(id)||id<1||!input||typeof input!=='object'||Array.isArray(input)) fail('账户或请求无效');
+      const {action,requestId,expectedVersion,confirm,institution,ownerLabel,amount}=input;
+      if (!['metadata','reconcile'].includes(action)||confirm!==true||typeof requestId!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(requestId)||typeof expectedVersion!=='string'||!/^[a-f0-9]{64}$/.test(expectedVersion)) fail('请核对账户并确认操作');
+      if (action==='metadata'&&(typeof institution!=='string'||institution.trim().length>100||typeof ownerLabel!=='string'||ownerLabel.trim().length>40)) fail('机构或归属标签过长');
+      // New audit events preserve integer fen. The legacy balance columns still use REAL.
+      let minor=null;
+      if (action==='reconcile') {
+        if (typeof amount!=='string'||!/^(0|[1-9]\d{0,9})(\.\d{1,2})?$/.test(amount)) fail('金额必须为非负人民币数值，最多两位小数');
+        const [whole,fraction='']=amount.split('.');
+        minor=Number(whole)*100+Number(fraction.padEnd(2,'0'));
+      }
+      const fingerprint=hash([id,action,expectedVersion,action==='metadata'?[institution.trim(),ownerLabel.trim()]:minor]);
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const prior=database.prepare('SELECT fingerprint FROM youyu_source_events WHERE request_id=?').get(requestId);
+        if (prior) {
+          if (prior.fingerprint!==fingerprint) fail('请求编号已用于另一项操作',409);
+          database.exec('COMMIT'); return {ok:true,repeated:true};
+        }
+        const before=get(id);
+        if (!before) fail('账户不存在或已删除',404);
+        if (before.version!==expectedVersion) fail('账户数据已变化，请刷新后重新核对',409);
+        const now=new Date().toISOString();
+        if (action==='metadata') {
+          database.prepare("INSERT INTO youyu_account_sources(account_id,institution,owner_label,updated_at) VALUES(?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET institution=excluded.institution,owner_label=excluded.owner_label,updated_at=excluded.updated_at").run(id,institution.trim(),ownerLabel.trim(),now);
+        } else {
+          if (!before.can_reconcile) fail('仅支持未关联投资账本的人民币账户核对；其他账户请使用原有估值或投资流程');
+          database.prepare("UPDATE accounts SET value_cny=?,original_value=?,update_method='余额核对',updated_at=CURRENT_TIMESTAMP WHERE id=?").run(minor/100,minor/100,id);
+        }
+        const after=get(id);
+        database.prepare('INSERT INTO youyu_source_events(request_id,account_id,action,fingerprint,before_json,after_json,observed_at) VALUES(?,?,?,?,?,?,?)').run(requestId,id,action,fingerprint,JSON.stringify(before),JSON.stringify({...after,submitted_minor:minor}),now);
+        database.exec('COMMIT');
+        return {ok:true,repeated:false};
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+    }
+  };
+}
+const dataCenterRepository = createDataCenterRepository(db);
+
 async function api(req, res, pathname, searchParams) {
+  if (!validMutationOrigin(req)) return json(res,403,{error:'拒绝跨站请求'});
   if (pathname === '/api/login' && req.method === 'POST') {
+    const now=Date.now();
+    if (now>=loginWindowEnds) { loginFailures=0; loginWindowEnds=now+15*60*1000; }
+    if (loginFailures>=8) { res.setHeader('Retry-After',Math.ceil((loginWindowEnds-now)/1000)); return json(res,429,{error:'尝试次数过多，请稍后重试'}); }
     const body = await readBody(req);
-    if (!safeEqual(body.password || '', APP_PASSWORD)) return json(res, 401, { error: '密码错误' });
+    if (!body || typeof body.password!=='string' || !safeEqual(body.password, APP_PASSWORD)) { loginFailures++; return json(res,401,{error:'密码错误'}); }
+    loginFailures=0;
+    pruneSessions(now);
+    const previous=parseCookies(req).hz_session;
+    if (previous) sessions.delete(previous);
+    while (sessions.size>=64) sessions.delete(sessions.keys().next().value);
     const token = crypto.randomBytes(32).toString('hex');
-    sessions.set(token, { createdAt: Date.now() });
+    sessions.set(token, { createdAt: now });
     res.setHeader('Set-Cookie', `hz_session=${token}; HttpOnly; SameSite=Strict; Secure; Path=/app/fm; Max-Age=86400`);
     return json(res, 200, { ok: true });
   }
   if (pathname === '/api/session' && req.method === 'GET') return json(res, isAuthenticated(req) ? 200 : 401, { authenticated: isAuthenticated(req) });
   if (!isAuthenticated(req)) return json(res, 401, { error: '请先登录' });
+
+  if (pathname==='/api/data-center' && req.method==='GET') return json(res,200,{accounts:await dataCenterRepository.list()});
+  const dataAccount=pathname.match(/^\/api\/data-center\/accounts\/(\d+)$/);
+  if (dataAccount && req.method==='POST') {
+    try { return json(res,200,await dataCenterRepository.apply(Number(dataAccount[1]),await readBody(req,16000))); }
+    catch(error) {
+      if ([400,404,409].includes(error.status)) return json(res,error.status,{error:error.message});
+      if (error.message==='JSON 格式无效'||error.message==='请求体过大') return json(res,400,{error:error.message});
+      console.error('Data center write failed');
+      return json(res,500,{error:'保存失败，请重试'});
+    }
+  }
 
   if (pathname === '/api/logout' && req.method === 'POST') {
     const token = parseCookies(req).hz_session;
@@ -1765,13 +1853,17 @@ async function api(req, res, pathname, searchParams) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('X-Frame-Options','DENY');
+  res.setHeader('Referrer-Policy','no-referrer');
+  res.setHeader('Cache-Control','no-store');
+  let url; try { url = new URL(req.url, 'http://localhost'); } catch { return json(res,400,{error:'请求地址无效'}); }
   if (url.pathname === BASE_PATH) { res.writeHead(308, { Location: BASE_PATH + '/' }); return res.end(); }
   if (!url.pathname.startsWith(BASE_PATH + '/')) return json(res, 404, { error: 'Not found' });
   url.pathname = url.pathname.slice(BASE_PATH.length);
   try {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url.pathname, url.searchParams);
-    if (url.pathname === '/' && !isAuthenticated(req)) {
+    if (['/','/index.html'].includes(url.pathname) && !isAuthenticated(req)) {
       res.writeHead(302, { Location: BASE_PATH + '/login.html' });
       return res.end();
     }
@@ -1783,8 +1875,9 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Not found');
   } catch (error) {
-    console.error(error);
-    json(res, 500, { error: error.message || '服务器错误' });
+    if (error.message==='JSON 格式无效'||error.message==='请求体过大') return json(res,400,{error:error.message});
+    console.error('Unhandled request failure', error.name);
+    if (!res.headersSent) json(res,500,{error:'服务器错误'}); else res.end();
   }
 });
 

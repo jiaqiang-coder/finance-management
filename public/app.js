@@ -1,6 +1,7 @@
 var editingAccountId = null;
 const titles = {
-  dashboard: '资产总览',
+  dashboard: '财富总览',
+  data: '数据中心',
   investments: '金融投资',
   fx:'汇率管理',
   accounts: '资产账户',
@@ -57,6 +58,7 @@ function switchView(name) {
   document.getElementById('pageTitle').textContent = titles[name];
   document.querySelector('.top-actions').hidden=name!=='transactions';
   if(name==='investments')loadInvestments();
+  if(name==='data')loadDataCenter().catch(e=>showToast(e.message));
   window.scrollTo({ top: 0, behavior: 'smooth' });
   if (name === 'dashboard') loadTrend();
   if (name === 'fx') loadFxManagement().catch(e=>showToast(e.message));
@@ -522,6 +524,7 @@ async function start() {
   bindDigest();
   bindInvestments();
   bindAssistant();
+  bindDataCenter();
   document.querySelectorAll('[data-report-tab]').forEach(b=>b.onclick=()=>openReport(b.dataset.reportTab));
   document.getElementById('accountKindFilter').addEventListener('change',applyAccountFilters);
   document.getElementById('accountSearch').addEventListener('input',applyAccountFilters);
@@ -636,7 +639,7 @@ function setupAccountForm() {
  <form id="accountForm"><div class="modal-body"><div class="form-grid">
  <div class="field full"><label for="accountName">账户名称</label><input class="input" id="accountName" required maxlength="100" placeholder="例如：工资银行卡"></div>
  <div class="field"><label for="accountKind">账户性质</label><select id="accountKind"><option value="asset">资产</option><option value="liability">负债</option></select></div>
- <div class="field"><label for="accountCategory">分类</label><select id="accountCategory"><option>银行存款</option><option>支付账户</option><option>房产</option><option>股票</option><option>基金</option><option>受限资产</option><option>债权</option><option>长期负债</option><option>流动负债</option><option>其他</option></select></div>
+ <div class="field"><label for="accountCategory">分类</label><select id="accountCategory"><option>银行存款</option><option>支付账户</option><option>房产</option><option>股票</option><option>基金</option><option>定期存款</option><option>银行理财</option><option>黄金</option><option>公积金</option><option>养老金</option><option>保险现金价值</option><option>企业股权</option><option>其他实物</option><option>受限资产</option><option>债权</option><option>长期负债</option><option>流动负债</option><option>其他</option></select></div>
  <div class="field"><label for="accountCurrency">币种</label><select id="accountCurrency"><option>CNY</option><option>USD</option><option>HKD</option></select></div>
  <div class="field"><label for="accountOriginal">原币金额</label><input class="input" id="accountOriginal" type="number" min="0" step="0.01" required value="0"></div>
  <div class="field full"><label for="accountFxMode">折算方式</label><select id="accountFxMode"><option value="auto">官方每日汇率自动折算</option><option value="manual">手动填写人民币价值</option></select><small id="accountFxStatus" role="status"></small></div><div class="field full"><label for="accountValue">人民币价值</label><input class="input" id="accountValue" type="number" min="0" step="0.01" required value="0"><small>资产和负债均填写正数。自动模式由服务器按官方参考汇率折算。</small></div>
@@ -1264,7 +1267,7 @@ function aiDataCard(details,run){
 function aiActionCard(a){const labels={category:'分类',merchant:'摘要',amount:'金额'},status={confirmed:'已写入账本',cancelled:'已取消',pending:'待你确认'};return `<article class="ai-action-card"><h4>${status[a.status]||a.status} · ${a.kind==='account_category'?'账户分类':'流水修改'}</h4><p>${escapeHtml(a.name)} · 编号 ${a.entityId}</p>${a.changes.map(c=>`<div class="ai-change-row"><small>${labels[c.field]||escapeHtml(c.field)}</small>${escapeHtml(String(c.before))} → <strong>${escapeHtml(String(c.after))}</strong>${c.field==='amount'?' '+escapeHtml(a.currency):''}</div>`).join('')}${a.status==='pending'?`<p>尚未修改。确认后写入，保留本次变更记录；草案24小时内有效。</p><div class="ai-answer-actions"><button class="btn primary" data-ai-action="${a.id}" data-ai-decision="confirm">确认写入账本</button><button class="btn" data-ai-action="${a.id}" data-ai-decision="cancel">取消</button></div>`:''}</article>`;}
 function aiRenderConversation(){
  const container=el('aiMessages'),key=JSON.stringify(aiConversation)+aiConfigured;if(key===aiRendered)return;aiRendered=key;const previousAnswers=new Map([...container.querySelectorAll('[data-ai-message]')].map(n=>[n.dataset.aiMessage,n.dataset.aiState]));const nearEnd=container.scrollHeight-container.scrollTop-container.clientHeight<100,open=new Set([...container.querySelectorAll('details[open]')].map(n=>n.closest('[data-ai-message]')?.dataset.aiMessage));
- container.innerHTML=aiConversation.messages.length?aiConversation.messages.map(m=>m.role==='user'?`<article class="ai-message user"><div class="ai-user-bubble">${escapeHtml(m.content)}</div></article>`:`<article class="ai-message assistant" data-ai-message="${m.id}" data-ai-state="${m.status}"><div class="ai-answer-header">✧ 衡资 AI 助手</div>${m.status==='processing'?'<p class="ai-status ai-loading">'+(m.details.length?'已完成 '+m.details.length+' 项查询，正在整理分析…':'正在理解问题并查询相关账本…')+'</p>':''}${aiRunView(m.run)}${aiDataCard(m.details,m.run)}${m.status==='complete'&&!m.details.some(d=>d.ok)?'<p class="ai-evidence-note">本次未查询账本，以下为一般性说明，不代表你的当前资产。</p>':''}<div class="${m.status==='failed'?'ai-error':'ai-answer-text'}">${aiText(m.content)}</div>${aiEvidence(m.details)}${aiConversation.actions.filter(a=>a.messageId===m.id).map(aiActionCard).join('')}${m.status==='complete'&&m.details.some(d=>d.ok)?`<div class="ai-answer-actions"><button class="btn" data-ai-save-report="${m.id}">保存为报告</button></div>`:''}${['failed','partial'].includes(m.status)?'<p class="ai-status">本次分析未完整完成。已生成的草案不会自动执行。</p><button class="btn" data-ai-retry="'+m.id+'">重新分析本问题</button>':''}</article>`).join(''):aiWelcome();
+ container.innerHTML=aiConversation.messages.length?aiConversation.messages.map(m=>m.role==='user'?`<article class="ai-message user"><div class="ai-user-bubble">${escapeHtml(m.content)}</div></article>`:`<article class="ai-message assistant" data-ai-message="${m.id}" data-ai-state="${m.status}"><div class="ai-answer-header">✧ 有鱼 AI 助手</div>${m.status==='processing'?'<p class="ai-status ai-loading">'+(m.details.length?'已完成 '+m.details.length+' 项查询，正在整理分析…':'正在理解问题并查询相关账本…')+'</p>':''}${aiRunView(m.run)}${aiDataCard(m.details,m.run)}${m.status==='complete'&&!m.details.some(d=>d.ok)?'<p class="ai-evidence-note">本次未查询账本，以下为一般性说明，不代表你的当前资产。</p>':''}<div class="${m.status==='failed'?'ai-error':'ai-answer-text'}">${aiText(m.content)}</div>${aiEvidence(m.details)}${aiConversation.actions.filter(a=>a.messageId===m.id).map(aiActionCard).join('')}${m.status==='complete'&&m.details.some(d=>d.ok)?`<div class="ai-answer-actions"><button class="btn" data-ai-save-report="${m.id}">保存为报告</button></div>`:''}${['failed','partial'].includes(m.status)?'<p class="ai-status">本次分析未完整完成。已生成的草案不会自动执行。</p><button class="btn" data-ai-retry="'+m.id+'">重新分析本问题</button>':''}</article>`).join(''):aiWelcome();
  container.querySelectorAll('[data-ai-message]').forEach(n=>{if(open.has(n.dataset.aiMessage)){const d=n.querySelector('details');if(d)d.open=true;}});
  container.querySelectorAll('[data-ai-suggestion]').forEach(b=>b.onclick=()=>{el('aiInput').value=aiSuggestions[Number(b.dataset.aiSuggestion)];aiCount();el('aiInput').focus();});
  container.querySelectorAll('[data-ai-save-report]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api('/app/fm/api/assistant/reports',{method:'POST',body:JSON.stringify({messageId:Number(b.dataset.aiSaveReport)})});b.textContent='已保存';showToast('已保存到 AI 助手的「已存报告」');}catch(e){aiShowError(e.message);b.disabled=false;}});
@@ -1285,7 +1288,7 @@ async function aiSend(event){
  }catch(e){aiShowError(e.message);el('aiSend').disabled=false;try{if(aiThreadId)await aiLoadMessages();}catch{} }
 }
 async function aiLoadReports(){const r=await api('/app/fm/api/assistant/reports');el('aiReportList').innerHTML=r.reports.map(p=>`<button class="ai-report-row" data-ai-report="${p.id}">${escapeHtml(p.title)}<small>${escapeHtml(aiDate(p.created_at))} 北京时间 · 查看分析与数据依据 →</small></button>`).join('')||'<p class="empty-state">还没有报告。在完成的分析下点击「保存为报告」。</p>';el('aiReportDetail').hidden=true;el('aiReportList').hidden=false;el('aiReportList').querySelectorAll('[data-ai-report]').forEach(b=>b.onclick=()=>aiOpenReport(b.dataset.aiReport).catch(e=>showToast(e.message)));}
-async function aiOpenReport(id){const r=await api('/app/fm/api/assistant/reports/'+id),node=el('aiReportDetail');el('aiReportList').hidden=true;node.hidden=false;node.innerHTML=`<button class="btn" id="aiReportBack">← 返回列表</button><h3>${escapeHtml(r.title)}</h3><p class="ai-evidence-note">保存时间 ${escapeHtml(aiDate(r.created_at))} 北京时间 · 以下为当时数据，非实时估值</p><div class="ai-answer-text">${aiText(r.content)}</div>${aiEvidence(r.details)}<button class="btn" id="aiReportDownload">下载文本报告</button>`;el('aiReportBack').onclick=()=>aiLoadReports().catch(e=>showToast(e.message));el('aiReportDownload').onclick=()=>{const blob=new Blob([r.title+'\n保存时间 '+r.created_at+' UTC\n\n'+r.content+'\n\n数据依据（生成时快照）\n'+JSON.stringify(r.details,null,2)],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='衡资资产分析-'+r.id.slice(0,8)+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};}
+async function aiOpenReport(id){const r=await api('/app/fm/api/assistant/reports/'+id),node=el('aiReportDetail');el('aiReportList').hidden=true;node.hidden=false;node.innerHTML=`<button class="btn" id="aiReportBack">← 返回列表</button><h3>${escapeHtml(r.title)}</h3><p class="ai-evidence-note">保存时间 ${escapeHtml(aiDate(r.created_at))} 北京时间 · 以下为当时数据，非实时估值</p><div class="ai-answer-text">${aiText(r.content)}</div>${aiEvidence(r.details)}<button class="btn" id="aiReportDownload">下载文本报告</button>`;el('aiReportBack').onclick=()=>aiLoadReports().catch(e=>showToast(e.message));el('aiReportDownload').onclick=()=>{const blob=new Blob([r.title+'\n保存时间 '+r.created_at+' UTC\n\n'+r.content+'\n\n数据依据（生成时快照）\n'+JSON.stringify(r.details,null,2)],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='有鱼资产分析-'+r.id.slice(0,8)+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};}
 function bindAssistant(){
  document.querySelectorAll('[data-ai-open]').forEach(b=>b.onclick=()=>aiOpen());document.querySelectorAll('[data-ai-prompt]').forEach(b=>b.onclick=()=>aiOpen(b.dataset.aiPrompt));document.querySelectorAll('[data-ai-tab]').forEach(b=>b.onclick=()=>aiTab(b.dataset.aiTab));el('aiClose').onclick=aiClose;el('aiBackdrop').onclick=aiClose;el('aiForm').onsubmit=aiSend;el('aiInput').oninput=aiCount;
  el('aiInput').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();aiSend();}};
@@ -1294,6 +1297,71 @@ function bindAssistant(){
  el('aiConfigTest').onclick=async()=>{el('aiConfigTest').disabled=true;el('aiConfigStatus').textContent='正在测试已保存的模型配置…';try{const r=await api('/app/fm/api/assistant/config/test',{method:'POST',body:'{}'});el('aiConfigStatus').textContent=r.message;el('aiConnection').textContent='连接成功 · '+el('aiModel').value;}catch(e){el('aiConfigStatus').textContent=e.message;}finally{el('aiConfigTest').disabled=false;}};
  el('aiDrawer').addEventListener('keydown',e=>{if(e.key==='Escape'){aiClose();return;}if(e.key==='Tab'&&window.innerWidth<1500){const focusable=[...el('aiDrawer').querySelectorAll('button,input,textarea,select,summary')].filter(n=>!n.disabled&&n.getClientRects().length),first=focusable[0],last=focusable.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
  window.addEventListener('resize',()=>{if(!el('aiDrawer').hidden)aiSetModalMode();});
+}
+
+
+let dataCenterRows=[], dataCenterPending=null, dataCenterBusy=false;
+function updateDataCenterForm() {
+  const row=dataCenterRows.find(a=>String(a.id)===el('youyuAccount').value);
+  el('youyuInstitution').value=row?.institution||'';
+  el('youyuOwner').value=row?.owner_label||'';
+  el('youyuAmount').value='';
+  el('youyuConfirm').checked=false;
+  el('youyuAmount').disabled=!row?.can_reconcile;
+  el('youyuMetadata').disabled=!row;
+  el('youyuReconcile').disabled=!row?.can_reconcile;
+  el('youyuAmountHelp').textContent=row ? ('当前原币：'+row.currency+' '+Number(row.original_value).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})+(row.can_reconcile?'。可核对当前余额。':'。外币及投资账本请使用原有流程。')):'请先新增账户。';
+}
+async function loadDataCenter() {
+  const previous=el('youyuAccount').value;
+  const result=await api('/app/fm/api/data-center');
+  dataCenterRows=result.accounts;
+  const options=dataCenterRows.map(a=>'<option value="'+escapeHtml(a.id)+'">'+escapeHtml(a.name+' · '+a.category)+'</option>').join('');
+  el('youyuAccount').innerHTML='<option value="">请选择账户</option>'+options;
+  el('youyuAccount').value=dataCenterRows.some(a=>String(a.id)===previous)?previous:'';
+  el('youyuSourceRows').innerHTML=dataCenterRows.map(a=>'<tr><td><strong>'+escapeHtml(a.name)+'</strong><small style="display:block">'+escapeHtml(a.category+' · '+a.currency)+'</small></td><td>'+escapeHtml(a.institution||'未标记')+'<small style="display:block">'+escapeHtml(a.owner_label||'未分配归属')+'</small></td><td>'+escapeHtml((a.kind==='liability'?'−':'')+Number(a.value_cny).toLocaleString('zh-CN',{style:'currency',currency:'CNY'}))+'</td><td>'+escapeHtml(a.last_reconciled?new Date(a.last_reconciled).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'尚未核对')+'</td></tr>').join('')||'<tr><td colspan="4">暂无账户，请先新增。</td></tr>';
+  updateDataCenterForm();
+}
+async function saveDataCenter(action) {
+  if(dataCenterBusy)return;
+  const status=el('youyuStatus'),row=dataCenterRows.find(a=>String(a.id)===el('youyuAccount').value);
+  if(!row||!el('youyuConfirm').checked){status.textContent='请选择账户，并勾选核对确认。';return;}
+  const body={action,expectedVersion:row.version,confirm:true};
+  if(action==='metadata'){body.institution=el('youyuInstitution').value.trim();body.ownerLabel=el('youyuOwner').value.trim();}
+  else{
+    if(!row.can_reconcile){status.textContent='此账户不能直接核对余额。';return;}
+    body.amount=el('youyuAmount').value.trim();
+    if(!/^(0|[1-9]\d{0,9})(\.\d{1,2})?$/.test(body.amount)){status.textContent='请输入非负金额，最多两位小数。';return;}
+  }
+  const key=JSON.stringify([row.id,body]);
+  if(!dataCenterPending||dataCenterPending.key!==key) {
+    const bytes=crypto.getRandomValues(new Uint8Array(16));
+    dataCenterPending={key,requestId:Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('')};
+  }
+  body.requestId=dataCenterPending.requestId;
+  dataCenterBusy=true;el('youyuMetadata').disabled=true;el('youyuReconcile').disabled=true;status.textContent='正在保存…';
+  try {
+    await api('/app/fm/api/data-center/accounts/'+row.id,{method:'POST',body:JSON.stringify(body)});
+    dataCenterPending=null;
+    status.textContent='已保存。';
+    await loadDataCenter();await loadAccounts();await loadSummary();
+  } catch(error) {status.textContent=error.message+'（如账户已变化，请刷新后重新确认。）';}
+  finally {dataCenterBusy=false;const active=dataCenterRows.find(a=>String(a.id)===el('youyuAccount').value);el('youyuMetadata').disabled=!active;el('youyuReconcile').disabled=!active?.can_reconcile;}
+}
+function bindDataCenter() {
+  el('youyuAccount').addEventListener('change',updateDataCenterForm);
+  el('youyuReload').addEventListener('click',()=>loadDataCenter().catch(error=>showToast(error.message)));
+  el('youyuForm').addEventListener('submit',event=>{event.preventDefault();saveDataCenter('reconcile');});
+  el('youyuMetadata').addEventListener('click',()=>saveDataCenter('metadata'));
+  document.querySelectorAll('[data-youyu-import]').forEach(button=>button.addEventListener('click',()=>{
+    const action=button.dataset.youyuImport;
+    if(action==='csv'){switchView('transactions');el('importBtn').click();}
+    if(action==='account'){switchView('accounts');el('addAccountBtn').click();}
+    if(action==='holding'){switchView('investments');}
+  }));
+  document.querySelectorAll('[data-youyu-logout]').forEach(button=>button.addEventListener('click',async()=>{
+    try{await api('/app/fm/api/logout',{method:'POST'});location.href='/app/fm/login.html';}catch(error){showToast(error.message);}
+  }));
 }
 
 start().catch(error => { document.querySelector('.sync').textContent='数据加载失败，请重试'; showToast(error.message); });
