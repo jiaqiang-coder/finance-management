@@ -487,45 +487,68 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
  .balance-number{text-align:left;padding-left:20px}
 }
 </style><style>@media(max-width:760px){.mobile-nav{display:flex;overflow-x:auto;justify-content:flex-start;flex-wrap:nowrap}.mobile-nav button{flex:0 0 60px;min-width:60px}}</style>
+
+<style>
+/* YOUYU design system: original wealth-copilot prototype, production data. */
+:root{--bg:#f3f5f6;--surface:#fff;--surface-soft:#eef3f2;--ink:#183436;--muted:#62787a;--line:#e1e7e7;--green:#13745e;--green-soft:#e3f2ec;--blue:#407cb4;--blue-soft:#e8f0f7;--red:#b95353;--amber:#a78135;--radius:16px;--shadow:0 2px 8px rgba(25,58,54,.04)}
+body{background:var(--bg);color:var(--ink);font-size:15px}
+.app{grid-template-columns:236px minmax(0,1fr)}
+.sidebar{width:auto;background:#fff;color:var(--ink);border-right:1px solid var(--line);padding:28px 16px 18px;gap:0}
+.brand{padding:0 9px 38px;gap:12px}.brand-mark{width:45px;height:45px;border-radius:14px;background:#16483e;color:#fff;font-size:23px}.brand strong{font-size:25px;line-height:1.15;letter-spacing:.02em}.brand small{font-size:10px;letter-spacing:.075em;color:var(--muted)}
+.nav{gap:5px}.nav-group-label{font-weight:650;font-size:12px;color:#819596;padding:0 12px 6px}.nav-group-spaced{margin-top:25px}
+.nav-button{min-height:49px;border-radius:11px;color:#496265;font-size:15px;gap:13px;padding:0 13px}.nav-button:hover{color:#13745e;background:#f1f6f3}.nav-button.active{background:#e3f2ec;color:#126e57;font-weight:700}
+.nav-button svg{width:19px;height:19px}.sidebar-foot{border-top:1px solid var(--line);padding:12px 0 0}.sync{padding:9px 12px;color:var(--muted);font-size:12px}.sync::before{background:#57a68d}
+.topbar{height:76px;background:#fff;border-bottom:1px solid var(--line);padding:0 32px;backdrop-filter:none}.page-kicker{display:none}.topbar .page-title{font-size:19px;font-weight:740}
+.header-actions{display:flex;align-items:center;gap:10px}.top-actions[hidden]{display:none!important}.youyu-read-status{font-size:12px;color:var(--muted);background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;white-space:nowrap}
+.content{max-width:1680px;padding:30px 32px 56px}.card{border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);background:#fff}.section-card{padding:22px}.section-head h2{font-size:18px;font-weight:730}.section-head p{font-size:13px;line-height:1.6}.section-head{margin-bottom:18px}.btn{border-radius:9px;font-size:14px;min-height:42px;font-weight:650}.btn.primary{background:#11755e;border-color:#11755e;color:#fff}.btn.primary:hover{background:#0d5b49;border-color:#0d5b49}.link-btn{color:#12765f}.btn.current{background:#e3f2ec;border-color:#cce5dc;color:#12765f}
+.youyu-page-intro{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:0 0 24px}.youyu-page-intro h2{font-size:28px;line-height:1.25;margin:0 0 7px;letter-spacing:-.03em}.youyu-page-intro p{font-size:15px;color:var(--muted);margin:0;line-height:1.65}.youyu-ai-action{background:#e3f2ec;color:#126d55;border-color:#cfe6dc;white-space:nowrap}
+.youyu-subnav{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 16px}.youyu-subnav .btn{min-height:37px}
+.youyu-kpis.metrics{grid-template-columns:1.45fr 1fr 1fr;gap:18px;margin:0 0 20px}.youyu-kpis .metric{position:relative;padding:25px 25px 22px;min-height:168px;gap:14px;overflow:hidden}.youyu-kpis .metric:first-child{background:#15483e;border-color:#15483e;color:#fff;isolation:isolate}.youyu-kpis .metric:first-child::before,.youyu-kpis .metric:first-child::after{content:"";position:absolute;pointer-events:none;right:-72px;top:-117px;border-radius:50%;width:300px;height:300px;border:40px solid rgba(255,255,255,.035);z-index:-1}.youyu-kpis .metric:first-child::after{right:-40px;top:-85px;width:235px;height:235px;border-width:33px;border-color:rgba(255,255,255,.055)}
+.youyu-kpis .metric-value{font-size:clamp(27px,3vw,42px);font-weight:760;letter-spacing:-.035em;overflow-wrap:anywhere}.youyu-kpis .metric:first-child .metric-value{font-size:clamp(30px,3.25vw,46px);color:#fff}.youyu-kpis .metric-label{font-size:15px;font-weight:650}.youyu-kpis .metric:first-child .metric-label,.youyu-kpis .metric:first-child .metric-foot{color:#b9ded1}.youyu-kpis .metric-foot{font-size:13px}.youyu-kpis .metric:last-child{grid-column:auto}
+.youyu-overview-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);align-items:stretch;gap:18px;margin-bottom:20px}.youyu-overview-grid>.card{min-width:0;margin:0}.youyu-overview-grid .dashboard-trend{display:flex;flex-direction:column;min-height:365px}.youyu-overview-grid .trend-controls{font-size:12px;gap:7px}.youyu-overview-grid .chart-wrap{min-height:180px;height:230px}.youyu-trend-now{font-size:22px;font-weight:750;color:var(--ink);margin:10px 0}.youyu-allocation-layout{display:grid;grid-template-columns:minmax(120px,175px) minmax(0,1fr);align-items:center;gap:16px;margin:22px 0}.youyu-ring{aspect-ratio:1;border-radius:50%;position:relative;min-width:0}.youyu-ring-center{position:absolute;inset:17%;border-radius:50%;background:#fff;display:grid;align-content:center;text-align:center;padding:6px;font-size:12px;color:var(--muted)}.youyu-ring-center strong{display:block;color:var(--ink);font-size:clamp(17px,1.6vw,24px);overflow-wrap:anywhere}.youyu-legend{display:grid;gap:12px}.youyu-legend-row{border:0;background:none;color:var(--muted);display:grid;grid-template-columns:10px minmax(0,1fr) auto;align-items:center;text-align:left;gap:9px;padding:0;font-size:13px;cursor:default}.youyu-legend-row i{width:9px;height:9px;border-radius:3px}.youyu-legend-row strong{color:var(--ink);font-variant-numeric:tabular-nums}.youyu-mix-foot{display:flex;justify-content:space-between;gap:12px;padding:17px 0 0;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}.youyu-mix-foot strong{color:var(--ink)}
+.youyu-second-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:18px;margin:0 0 20px}.youyu-cash-metric{min-height:160px}.youyu-health-grid,.youyu-import-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.youyu-health-grid>div,.youyu-import-counts>div{padding:14px;background:#f2f6f5;border-radius:10px}.youyu-health-grid small,.youyu-import-counts small{display:block;color:var(--muted);font-size:12px;margin-bottom:5px}.youyu-health-grid strong,.youyu-import-counts strong{font-size:18px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.youyu-data-note{margin-top:13px;color:var(--muted);font-size:13px;line-height:1.65}
+.youyu-detail-block{margin-top:18px}.youyu-detail-block summary,.youyu-risk-card summary{font-weight:700;font-size:17px;cursor:pointer}.youyu-detail-block[open] summary{margin-bottom:14px}.youyu-risk-card{margin-bottom:20px}.youyu-stress-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:20px;align-items:start}.youyu-stress-inputs{display:grid;gap:7px}.youyu-stress-inputs label{display:flex;justify-content:space-between;gap:8px;font-size:13px;font-weight:650}.youyu-stress-inputs input{width:100%;accent-color:#147960;margin:0 0 5px}.youyu-stress-result{padding:20px;background:#edf4f0;border-radius:14px}.youyu-stress-result>small{color:var(--muted)}.youyu-stress-result>strong{display:block;font-size:30px;letter-spacing:-.035em;margin:6px 0 16px;overflow-wrap:anywhere}.youyu-stress-detail{display:grid;gap:9px;margin:14px 0 0}.youyu-stress-detail div{display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:13px}.youyu-stress-detail b{color:var(--ink)}
+.youyu-source-hero,.youyu-ai-hero{display:flex;justify-content:space-between;align-items:center;gap:15px;background:#e5f2ec;border-color:#d3e8df}.youyu-source-hero h2,.youyu-ai-hero h2{margin:0 0 6px}.youyu-source-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}.youyu-source-grid h3{font-size:17px;display:flex;align-items:center;gap:7px}.youyu-source-grid h3 svg{width:20px;height:20px;color:var(--green)}.youyu-source-grid .link-btn{margin-top:10px;text-align:left}.youyu-steps{display:flex;gap:9px;flex-wrap:wrap;margin:0 0 15px}.youyu-steps span{padding:8px 13px;background:#f0f3f2;color:#77898b;border-radius:20px;font-size:13px}.youyu-steps .active{background:#e1efe8;color:var(--green);font-weight:700}.youyu-import-counts{grid-template-columns:repeat(4,minmax(0,1fr));margin:10px 0}.youyu-check{display:flex;gap:8px;align-items:flex-start;font-size:14px;margin:15px 0}.youyu-check input{flex-shrink:0;margin-top:3px;width:18px;height:18px;accent-color:var(--green)}#youyuBalanceText,#youyuOcrText{width:100%;min-height:96px;resize:vertical;line-height:1.6;padding:12px;font-family:inherit}#youyuImportStatus{min-height:22px;color:var(--muted)}.youyu-ai-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:18px}.youyu-ai-cards h3{margin:0 0 8px;font-size:19px}.youyu-ai-cards p,.youyu-ai-hero p{color:var(--muted);line-height:1.6;margin:0 0 16px}.youyu-ai-hero p{margin:0}
+#budgetsView .metric:first-child{background:#fff;color:var(--ink);border-color:var(--line)}#budgetsView .metric:first-child .metric-label,#budgetsView .metric:first-child .metric-foot{color:var(--muted)}
+@media(min-width:1600px){.app{grid-template-columns:260px minmax(0,1fr)}.sidebar{padding-left:20px;padding-right:20px}.content{padding:34px 36px 56px}.youyu-kpis .metric{min-height:185px}}
+@media(max-width:1150px){.app{grid-template-columns:210px minmax(0,1fr)}.sidebar{padding:24px 12px 14px}.content{padding:24px 20px 48px}.youyu-overview-grid{grid-template-columns:1fr}.youyu-allocation-layout{grid-template-columns:180px minmax(0,1fr)}.youyu-kpis .metric{padding:18px;min-height:150px}.youyu-source-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.app{display:block}.sidebar{display:none}.topbar{height:62px;padding:0 15px}.topbar .page-title{font-size:17px}.youyu-read-status{display:none}.header-actions{gap:6px}.header-actions .btn{min-height:36px;font-size:12px;padding:0 10px}.youyu-settings-icon{min-width:36px}.content{padding:18px 13px 25px}.youyu-page-intro{align-items:flex-start;margin-bottom:16px}.youyu-page-intro h2{font-size:23px}.youyu-page-intro p{font-size:13px}.youyu-page-intro .btn{min-height:36px;font-size:12px;white-space:normal;padding:0 9px}.youyu-kpis.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:13px}.youyu-kpis .metric{padding:16px;min-height:112px;gap:8px}.youyu-kpis .metric:first-child{grid-column:1/-1;min-height:135px}.youyu-kpis .metric:last-child{grid-column:auto}.youyu-kpis .metric-value{font-size:clamp(20px,5vw,26px)}.youyu-kpis .metric:first-child .metric-value{font-size:34px}.youyu-kpis .metric-label,.youyu-kpis .metric-foot{font-size:12px}.youyu-overview-grid,.youyu-second-grid,.youyu-stress-layout,.youyu-ai-cards{grid-template-columns:1fr;gap:12px;margin-bottom:13px}.youyu-overview-grid .dashboard-trend{min-height:305px}.section-card{padding:16px}.section-head h2{font-size:16px}.youyu-allocation-layout{grid-template-columns:minmax(110px,145px) minmax(0,1fr);gap:11px}.youyu-legend-row{font-size:12px}.youyu-ring-center strong{font-size:19px}.youyu-source-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.youyu-source-grid .card{padding:13px;min-height:0}.youyu-source-grid h3{font-size:15px}.youyu-source-grid p{font-size:12px}.youyu-source-grid .btn{font-size:12px;min-height:34px}.youyu-source-hero,.youyu-ai-hero{align-items:flex-start;flex-direction:column}.youyu-health-grid>div{padding:9px}.youyu-health-grid strong{font-size:15px}.youyu-import-counts{grid-template-columns:repeat(2,minmax(0,1fr))}.mobile-nav{position:sticky;bottom:0;display:flex;justify-content:space-around;border-radius:0;left:0;right:0;overflow-x:auto;gap:0;padding:5px 4px calc(5px + env(safe-area-inset-bottom));height:auto}.mobile-nav button{flex:1 0 48px;min-width:48px;min-height:48px;font-size:11px}.mobile-nav button:nth-child(n+5){min-height:48px}.mobile-nav button.active{color:var(--green)}}
+@media(max-width:380px){.youyu-source-grid{grid-template-columns:1fr}.youyu-page-intro{flex-wrap:wrap}.youyu-allocation-layout{grid-template-columns:1fr}.youyu-ring{width:150px;margin:auto}.header-actions .top-actions:not([hidden]) .btn{width:32px;padding:0}}
+@media(min-width:1500px){body.ai-open .youyu-overview-grid{grid-template-columns:1fr}body.ai-open .youyu-kpis.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}body.ai-open .youyu-kpis .metric:first-child{grid-column:1/-1}}
+</style><style>@media(max-width:760px){#youyuHeaderData{display:inline-flex}}@media(min-width:1500px){body.ai-open .youyu-source-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}</style>
 </head>
 <body>
 <div class="app">
 <aside aria-label="主导航" class="sidebar">
-<div class="brand">
-<div class="brand-mark">鱼</div>
-<div><strong>有鱼</strong><small>家庭财富助手</small></div>
-</div>
-<nav class="nav">
+<div class="brand"><div class="brand-mark" aria-hidden="true">鱼</div><div><strong>有鱼</strong><small>WEALTH COPILOT</small></div></div>
+<nav class="nav" aria-label="家庭财富">
+<div class="nav-group-label">家庭财富</div>
 <button class="nav-button active" data-view="dashboard"><i data-lucide="layout-dashboard"></i><span>总览</span></button>
-<button class="nav-button" data-view="accounts"><i data-lucide="landmark"></i><span>资产账户</span></button>
-<button class="nav-button" data-view="investments"><i data-lucide="trending-up"></i><span>金融投资</span></button>
-<button class="nav-button" data-view="transactions"><i data-lucide="list-filter"></i><span>收支流水</span></button>
-<button class="nav-button" data-view="budgets"><i data-lucide="gauge"></i><span>预算预警</span></button>
-<button class="nav-button" data-view="reports"><i data-lucide="chart-no-axes-combined"></i><span>分析报告</span></button>
+<button class="nav-button" data-view="accounts"><i data-lucide="wallet-cards"></i><span>资产与负债</span></button>
+<button class="nav-button" data-view="transactions"><i data-lucide="arrow-left-right"></i><span>收支与现金流</span></button>
+<button class="nav-button" data-view="investments"><i data-lucide="chart-no-axes-combined"></i><span>投资与风险</span></button>
+<div class="nav-group-label nav-group-spaced">智能服务</div>
 <button class="nav-button" data-view="data"><i data-lucide="database"></i><span>数据中心</span></button>
-<button class="nav-button" data-view="fx"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18l-4-4M21 17H3l4 4"/></svg><span>汇率管理</span></button></nav>
-<button class="nav-button" data-ai-open>✧ <span>AI 助手</span></button>
-<div class="sidebar-foot"><div class="sync">等待数据加载</div><button class="nav-button" data-youyu-logout>退出登录</button></div>
+<button class="nav-button" data-view="ai"><i data-lucide="sparkles"></i><span>AI 财富助手</span></button>
+</nav>
+<div class="sidebar-foot"><button class="nav-button" data-view="settings"><i data-lucide="settings"></i><span>系统设置</span></button><div class="sync" role="status">等待数据加载</div><button class="nav-button" data-youyu-logout><i data-lucide="log-out"></i><span>退出登录</span></button></div>
 </aside>
 <main class="main">
 <header class="topbar">
 <div>
 <p class="page-kicker"></p>
-<h1 class="page-title" id="pageTitle">财富总览</h1>
+<h1 class="page-title" id="pageTitle">总览</h1>
 </div>
-<div class="header-actions"><button class="btn" data-jump="data" id="youyuHeaderData">数据中心</button><button class="btn ai-entry" data-ai-open>✧ AI 助手</button><div class="top-actions" hidden>
+<div class="header-actions"><span class="youyu-read-status" id="youyuReadStatus">等待数据加载</span><button class="btn primary" data-jump="data" id="youyuHeaderData"><i data-lucide="plus"></i>智能导入</button><button class="btn youyu-settings-icon" data-jump="settings" aria-label="系统设置"><i data-lucide="settings"></i></button><div class="top-actions" hidden>
 <button class="btn" id="importBtn"><i data-lucide="file-up"></i><span>批量导入</span></button>
 <button class="btn primary" id="addBtn"><i data-lucide="plus"></i><span>记一笔</span></button>
 </div></div>
 </header>
 <div class="content">
 <section class="view active" id="dashboardView">
-<div class="ai-overview-invite"><div><h2>✧ 看懂资产变化，找到下一步</h2><p>让 AI 结合你的账本，查询、分析并整理调整方案。</p></div><div class="ai-invite-actions"><button class="btn primary" data-ai-prompt="帮我做一次资产体检，先核对资产、负债和现金流，列出需要关注的问题。">开始资产体检</button><button class="btn" data-ai-prompt="近三个月净资产为什么变化？请区分持仓、汇率及其他变动，缺少数据的部分明确说明。">分析资产变化</button></div></div>
-
-
-<div class="grid metrics">
-<article class="card metric">
-<div class="metric-label"><span>净资产</span><i data-lucide="wallet-cards"></i></div>
+<div class="youyu-page-intro"><div><h2>家庭财富总览</h2><p>每日看清资产变化、家庭现金流与潜在风险。</p></div><button class="btn youyu-ai-action" data-ai-prompt="请生成今日家庭财富简报。基于真实账本、日终快照、持仓及近期现金流，解释变动原因、风险及需核对事项，数据不足时明确说明。" type="button"><i data-lucide="sparkles"></i>AI 财富简报</button></div>
+<div class="grid metrics youyu-kpis"><article class="card metric">
+<div class="metric-label"><span>家庭净资产</span><i data-lucide="wallet-cards"></i></div>
 <div class="metric-value">—</div>
 <div class="metric-foot">等待数据加载</div>
 </article>
@@ -538,59 +561,42 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 <div class="metric-label"><span>总负债</span><i data-lucide="receipt-text"></i></div>
 <div class="metric-value">—</div>
 <div class="metric-foot">等待数据加载</div>
-</article>
-<article class="card metric">
-<div class="metric-label"><span>本月收支结余</span><i data-lucide="circle-dollar-sign"></i></div>
-<div class="metric-value">—</div>
-<div class="metric-foot">等待数据加载</div>
-</article>
-</div>
-<article class="card section-card dashboard-trend">
+</article></div>
+<div class="youyu-overview-grid"><article class="card section-card dashboard-trend">
 <div class="section-head">
-<div><h2>日终资产趋势</h2><p>北京时间日终 · 从启用日起记录</p></div>
+<div><h2>净资产趋势</h2><p>日终快照 · 北京时间</p></div>
 </div>
 <div class="trend-controls">
 <label>币种 <select id="trendCurrency" class="select"><option value="CNY">人民币</option><option value="USD">美元</option></select></label>
 <label>指标 <select id="trendMetric" class="select"><option value="netWorth">净资产</option><option value="assets">总资产</option><option value="liabilities">总负债</option></select></label>
 <label>范围 <select id="trendDays" class="select"><option value="7">近 7 天</option><option value="30" selected>近 30 天</option><option value="90">近 90 天</option></select></label>
 </div>
-<div id="trendToday" aria-live="polite"></div>
+<div id="trendToday" class="youyu-trend-now" aria-live="polite"></div>
 <div id="trendChart" class="chart-wrap" aria-label="日终资产趋势">等待加载</div>
 <label id="trendDateLabel" hidden>查看日终 <select id="trendDate" class="select"></select></label>
 <p id="trendReadout" class="trend-readout" aria-live="polite"></p>
 <div id="trendDetail" aria-live="polite"></div>
 </article>
-<div class="balance-grid">
-<article class="card section-card">
-<div class="section-head"><h2>资产分布</h2><button class="link-btn" data-jump="accounts">查看账户</button></div>
-<div id="assetAllocation">正在读取资产…</div>
-</article>
-<article class="card section-card">
-<div class="section-head"><h2>负债分布</h2><button class="link-btn" data-jump="accounts">查看账户</button></div>
-<div id="liabilityAllocation">正在读取负债…</div>
-</article>
+
+<article class="card section-card youyu-allocation-card"><div class="section-head"><h2>资产配置</h2><button class="link-btn" data-jump="accounts">查看明细</button></div><div id="youyuAllocation" aria-live="polite">正在读取资产…</div></article>
 </div>
-<article class="card section-card">
-<div class="section-head"><div><h2>需要关注</h2><p>预算、账单与资产提醒</p></div><button class="link-btn" data-jump="budgets">全部提醒</button></div>
-<div class="alert-list">暂无提醒</div>
+<div class="youyu-second-grid">
+<article class="card metric youyu-cash-metric">
+<div class="metric-label"><span>本月收支结余</span><i data-lucide="circle-dollar-sign"></i></div>
+<div class="metric-value">—</div>
+<div class="metric-foot">等待数据加载</div>
 </article>
-<details class="card section-card" id="digestPanel" style="margin-top:20px">
-<summary style="cursor:pointer;font-weight:600">资产日报 <span id="digestState" style="font-weight:400;font-size:13px;color:var(--muted)">邮件设置</span></summary>
-<p>每天发送资产、负债、净资产及变动归因，附持仓涨跌和波动提醒。请核对收件人，邮件包含账户名称和金额。</p>
-<form id="digestForm" autocomplete="off">
-<fieldset disabled style="border:none;margin:0;padding:0;min-width:0;display:grid;gap:14px">
-<div class="field"><label for="digestTo">收件邮箱</label><input type="email" id="digestTo" required maxlength="254" placeholder="接收资产日报的邮箱"></div>
-<div class="field"><label for="digestFrom">发件邮箱（QQ、163、126 或 Gmail）</label><input type="email" id="digestFrom" required maxlength="254" placeholder="可与收件邮箱相同"></div>
-<div class="field"><label for="digestSecret">SMTP 授权码 / 应用专用密码</label><input type="password" id="digestSecret" autocomplete="new-password" maxlength="256" placeholder="请勿填写邮箱登录密码"></div>
-<div class="field"><label for="digestTime">每日发送时间（北京时间）</label><input id="digestTime" type="time" required step="60" value="09:00" style="min-width:0;max-width:100%"><small>若今天已发送或新时间已过，从明天起按新时间发送。</small></div>
-<label><input id="digestOn" type="checkbox" style="width:auto;height:auto"> 开启每日发送</label>
-<div style="display:flex;flex-wrap:wrap;gap:10px"><button class="btn primary" type="submit">保存设置</button><button class="btn" type="button" id="digestTest">发送测试邮件</button><button class="btn" type="button" id="digestResend">重发今日日报</button></div>
-</fieldset>
-<p id="digestHint" role="status"></p>
-</form>
-</details>
+<article class="card section-card"><div class="section-head"><h2>家庭财务健康</h2><button class="link-btn" data-jump="investments">风险分析</button></div><div id="youyuHealth" aria-live="polite">正在读取账本…</div></article>
+</div>
+<article class="card section-card"><div class="section-head"><div><h2>需要关注</h2><p>预算、账单与资产提醒</p></div><button class="link-btn" data-jump="budgets">查看预算</button></div><div class="alert-list">暂无提醒</div><div id="youyuQuality"></div></article>
 </section>
-<section class="view" id="investmentsView">
+<section class="view" id="investmentsView"><div class="youyu-page-intro"><div><h2>投资与风险</h2><p>跟踪持仓、收益和家庭整体风险，不向金融机构下单。</p></div></div><nav class="youyu-subnav" aria-label="模块功能"><button class="btn current" data-jump="investments">投资账本</button><button class="btn" data-wealth-report="investment">收益与集中度</button><button class="btn" id="youyuRiskJump">压力测试</button></nav><details class="card section-card youyu-risk-card" id="youyuStressPanel" open><summary>家庭财富压力测试</summary><p class="investment-small">情景模拟而非预测。投资账户若未拆分现金和持仓，将整体按投资冲击计算；外币按当前折算值模拟汇率影响。不会修改账本或下单。</p>
+<div class="youyu-stress-layout"><div class="youyu-stress-inputs">
+<label for="youyuShockStock">股票及投资账户变化 <output id="youyuShockStockValue">-20%</output></label><input type="range" id="youyuShockStock" min="-60" max="20" step="5" value="-20">
+<label for="youyuShockFund">基金与理财变化 <output id="youyuShockFundValue">-5%</output></label><input type="range" id="youyuShockFund" min="-40" max="20" step="5" value="-5">
+<label for="youyuShockHome">房产价格变化 <output id="youyuShockHomeValue">-10%</output></label><input type="range" id="youyuShockHome" min="-50" max="20" step="5" value="-10">
+<label for="youyuShockFx">外币兑人民币变化 <output id="youyuShockFxValue">-5%</output></label><input type="range" id="youyuShockFx" min="-30" max="30" step="5" value="-5">
+<button class="btn" id="youyuStressReset" type="button">恢复零冲击</button></div><div id="youyuStressResults" aria-live="polite">正在读取账户…</div></div></details>
 <div class="tabs-row" aria-label="投资页面"><button class="active" data-invest-tab="overview">投资总览</button><button data-invest-tab="holdings">我的持仓</button><button data-invest-tab="records">交易记录</button></div>
 <div class="investment-toolbar"><label>投资账户 <select class="select" id="investmentAccount"><option value="">全部账户</option></select></label><button class="link-btn" id="investmentDelete" hidden>删除账户</button><div class="toolbar-right"><button class="btn" id="shotOpen">导入持仓截图</button><button class="btn" id="investmentCreate">新建 / 关联账户</button><button class="btn" id="investmentOpening">添加期初持仓</button><button class="btn primary" id="investmentTrade">记录买卖 / 资金</button></div></div>
 <p class="status-line investment-messages" id="investmentStatus" role="status"></p>
@@ -601,25 +607,35 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 <div data-invest-panel="records" hidden><article class="card section-card"><h2>交易与资金记录</h2><p class="investment-small">只可撤销所选账户最近一笔，再重新录入。撤销留痕，历史日终快照不被改写。</p><div class="table-wrap"><table id="investmentRecords"><thead><tr><th>日期 / 账户</th><th>记录</th><th>数量 / 价格 / 金额</th><th>操作</th></tr></thead><tbody></tbody></table></div></article></div>
 </section>
 
-<section class="view" id="accountsView">
+<section class="view" id="accountsView"><div class="youyu-page-intro"><div><h2>资产与负债</h2><p>统一管理家庭全部资产、负债、机构和归属。</p></div><button class="btn primary" data-jump="data"><i data-lucide="plus"></i>智能导入</button></div><nav class="youyu-subnav" aria-label="模块功能"><button class="btn current" data-jump="accounts">全资产账本</button><button class="btn" data-wealth-report="assets">资产分析</button><button class="btn" data-jump="data">数据核对</button></nav>
 <div class="accounts-summary">
-<div><span>流动资产</span><strong>—</strong></div>
-<div><span>非流动资产</span><strong>—</strong></div>
+<div><span>现金及存款</span><strong>—</strong></div>
+<div><span>其他资产</span><strong>—</strong></div>
 <div><span>负债合计</span><strong class="down">—</strong></div>
 </div>
 <div class="toolbar">
-<div class="toolbar-left"><div class="search"><i data-lucide="search"></i><input class="input" id="accountSearch" placeholder="搜索账户或资产"/></div><select class="select" id="accountKindFilter"><option>全部类型</option><option>现金账户</option><option>投资资产</option><option>负债</option></select></div>
+<div class="toolbar-left"><div class="search"><i data-lucide="search"></i><input class="input" id="accountSearch" placeholder="搜索账户或资产"/></div><select class="select" id="accountKindFilter" aria-label="资产分类"><option>全部类型</option><option>现金账户</option><option>投资资产</option><option>基金与理财</option><option>房产</option><option>保障与养老</option><option>其他资产</option><option>负债</option></select><select class="select" id="youyuOwnerFilter" aria-label="家庭归属"><option value="">全部归属</option></select></div>
 <button class="btn" id="addAccountBtn"><i data-lucide="plus"></i>新增账户</button>
 </div>
 <details id="deletedAccounts" hidden><summary id="deletedCount">已删除账户</summary><div id="deletedRows"></div></details>
 <article class="card table-wrap">
 <table id="accountsTable">
-<thead><tr><th>账户 / 资产</th><th>类型</th><th>币种</th><th>更新方式</th><th class="num">当前价值</th><th class="num">操作</th></tr></thead>
+<thead><tr><th>账户 / 资产</th><th>机构 / 归属</th><th>类型</th><th>币种</th><th>更新方式</th><th class="num">当前价值</th><th class="num">操作</th></tr></thead>
 <tbody></tbody>
 </table>
+</article><details class="card section-card youyu-detail-block"><summary>资产与负债分布明细</summary><div class="balance-grid">
+<article class="card section-card">
+<div class="section-head"><h2>资产分布</h2><button class="link-btn" data-jump="accounts">查看账户</button></div>
+<div id="assetAllocation">正在读取资产…</div>
 </article>
+<article class="card section-card">
+<div class="section-head"><h2>负债分布</h2><button class="link-btn" data-jump="accounts">查看账户</button></div>
+<div id="liabilityAllocation">正在读取负债…</div>
+</article>
+</div>
+</details>
 </section>
-<section class="view" id="transactionsView">
+<section class="view" id="transactionsView"><div class="youyu-page-intro"><div><h2>收支与现金流</h2><p>区分消费、转账、投资与还款，了解家庭实际现金流。</p></div></div><nav class="youyu-subnav" aria-label="模块功能"><button class="btn current" data-jump="transactions">收支流水</button><button class="btn" data-wealth-report="cash">现金流分析</button><button class="btn" data-jump="budgets">预算与预警</button></nav>
 
 <section class="card" aria-labelledby="ledgerTitle" style="margin-bottom:16px;padding:20px">
 <div class="toolbar" style="margin-bottom:8px"><div><h2 id="ledgerTitle" style="margin:0">说一句，记一笔</h2><small>记收入、记支出、查流水，也可以修改已有流水</small></div></div>
@@ -641,7 +657,7 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 </table>
 </article>
 </section>
-<section class="view" id="budgetsView">
+<section class="view" id="budgetsView"><div class="youyu-page-intro"><div><h2>收支与现金流 · 预算</h2><p>按消费分类设置预算及预警。</p></div></div><nav class="youyu-subnav" aria-label="模块功能"><button class="btn" data-jump="transactions">收支流水</button><button class="btn" data-wealth-report="cash">现金流分析</button><button class="btn current" data-jump="budgets">预算与预警</button></nav>
 <div class="grid metrics">
 <article class="card metric"><div class="metric-label"><span>本月总预算</span><i data-lucide="target"></i></div><div class="metric-value">—</div><div class="metric-foot">等待数据加载</div></article>
 <article class="card metric"><div class="metric-label"><span>已使用</span><i data-lucide="circle-gauge"></i></div><div class="metric-value">—</div><div class="metric-foot">等待数据加载</div></article>
@@ -651,7 +667,7 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 <div class="toolbar" style="margin-top:16px"><div><strong>分类预算</strong><div style="color:var(--muted);font-size:12px;margin-top:3px">按人民币流水计算，各分类可设置预警阈值</div></div><button class="btn" id="budgetSettingsBtn"><i data-lucide="settings-2"></i>预算设置</button></div>
 <div class="budget-list">等待数据加载</div>
 </section>
-<section class="view" id="reportsView">
+<section class="view" id="reportsView"><div class="youyu-page-intro"><div><h2>财富分析</h2><p>资产、现金流、投资各自按账本事实与历史快照统计。</p></div></div><div class="youyu-subnav"><button class="btn" data-jump="accounts">资产账本</button><button class="btn" data-jump="transactions">收支流水</button><button class="btn" data-jump="investments">投资与风险</button></div>
 <div class="tabs-row"><button class="active" data-report-tab="assets">资产分析</button><button data-report-tab="cash">收支分析</button><button data-report-tab="investment">投资分析</button></div>
 <div id="investmentAnalysisPanel" hidden>
  <div class="toolbar"><label>投资账户 <select class="select" id="reportInvestmentAccount"><option value="">全部账户</option></select></label></div>
@@ -706,14 +722,29 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 </div>
 </div>
 </section>
-<section class="view" id="dataView">
-  <article class="card section-card youyu-source-hero"><div><h2>家庭财富数据中心</h2><p>把分散在银行、支付平台、券商和手工账本中的财富汇总起来。当前使用主动导入与核对，不要求提供金融机构账号或密码。</p></div><button class="btn primary" data-youyu-import="account">新增账户</button></article>
-  <div class="youyu-source-grid">
-    <article class="card section-card"><span class="youyu-source-tag">手工余额 / CSV</span><h3>银行与理财</h3><p>招商银行等银行的活期、定期、基金及理财余额。流水可导入，余额可单独核对。</p><button class="btn" data-youyu-import="csv">导入流水</button></article>
-    <article class="card section-card"><span class="youyu-source-tag">用户导出账单</span><h3>微信支付 · 支付宝</h3><p>导出并整理为系统支持的 CSV，预览确认后入账；不会自动登录平台。</p><button class="btn" data-youyu-import="csv">导入账单</button></article>
-    <article class="card section-card"><span class="youyu-source-tag">截图 / 投资账本</span><h3>券商与投资</h3><p>通过现有持仓截图或投资账本入口更新股票、现金和交易。</p><button class="btn" data-youyu-import="holding">管理持仓</button></article>
-  </div>
-  <article class="card section-card"><div class="section-head"><div><h2>账户来源与核对</h2><p>来源和归属仅为账本标签，不代表实际授权。核对时间由本系统记录。</p></div><button class="btn" id="youyuReload">刷新</button></div>
+<section class="view" id="dataView"><div class="youyu-page-intro"><div><h2>数据中心</h2><p>集中管理账户来源、主动导入和数据质量。</p></div></div><nav class="youyu-subnav" aria-label="模块功能"><button class="btn current" data-jump="data">智能导入与核对</button><button class="btn" data-jump="fx">汇率管理</button></nav>
+  <article class="card section-card youyu-source-hero"><div><h2>智能导入</h2><p>只读取你主动提供的数据。先识别与预览，再核对、去重和确认入账。</p></div><button class="btn" data-youyu-import="account">手动新增</button></article>
+<div class="youyu-source-grid">
+<article class="card section-card"><span class="youyu-source-tag">余额 / 基金 / 理财</span><h3><i data-lucide="landmark"></i> 银行</h3><p>活期、定期、基金、理财余额分别登记；勿重复录入银行资产总额。</p><button class="btn" data-youyu-source="银行">导入余额</button><button class="link-btn" data-youyu-import="csv">银行流水</button></article>
+<article class="card section-card"><span class="youyu-source-tag">账单 CSV</span><h3><i data-lucide="wallet"></i> 微信支付 / 支付宝</h3><p>使用系统支持的导出账单，预览重复项后入账。</p><button class="btn" data-youyu-import="csv">导入流水</button><button class="link-btn" data-youyu-source="微信支付">登记钱包余额</button></article>
+<article class="card section-card"><span class="youyu-source-tag">持仓截图 / 投资账本</span><h3><i data-lucide="chart-line"></i> 券商与投资</h3><p>识别持仓截图，与现有证券持仓核对，避免绕过投资账本。</p><button class="btn" data-youyu-import="holding">导入持仓</button></article>
+<article class="card section-card"><span class="youyu-source-tag">资产估值</span><h3><i data-lucide="building-2"></i> 房产及其他资产</h3><p>自住房、投资房产、黄金、企业股权等手工估值。</p><button class="btn" data-youyu-source="其他">导入资产估值</button></article>
+<article class="card section-card"><span class="youyu-source-tag">余额 / 估值</span><h3><i data-lucide="shield-check"></i> 保障与养老</h3><p>公积金、养老金账户及可确认的保险现金价值。</p><button class="btn" data-youyu-source="保障与养老">导入余额</button></article>
+<article class="card section-card"><span class="youyu-source-tag">负债余额</span><h3><i data-lucide="receipt"></i> 房贷与其他负债</h3><p>填写当前欠款本金，不将余额更新记为支出。</p><button class="btn" data-youyu-source="贷款">导入负债</button></article>
+</div>
+<article class="card section-card" id="youyuImportPanel"><div class="section-head"><div><h2>资产余额导入工作台</h2><p>支持人民币余额模板 CSV、制表符表格或粘贴文本；目前不直接同步机构账户。</p></div><button class="btn" id="youyuBalanceTemplate">下载模板</button></div>
+<div class="youyu-steps" id="youyuImportSteps"><span class="active">1 提供数据</span><span>2 核对预览</span><span>3 确认入账</span></div>
+<div class="form-grid">
+<div class="field"><label for="youyuImportSource">默认来源机构（可选）</label><input id="youyuImportSource" class="input" maxlength="100" placeholder="例如：招商银行"></div>
+<div class="field"><label for="youyuImportOwner">默认归属（可选）</label><input id="youyuImportOwner" class="input" maxlength="40" placeholder="例如：本人"></div>
+<div class="field full"><label for="youyuBalanceFile">余额表格 CSV / TSV</label><input id="youyuBalanceFile" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain"></div>
+<div class="field full"><label for="youyuBalanceImage">余额截图（可选，本机 OCR）</label><input id="youyuBalanceImage" type="file" accept="image/png,image/jpeg,image/webp"><button type="button" class="btn" id="youyuReadImage">识别截图文字</button><p id="youyuOcrStatus" role="status"></p><textarea id="youyuOcrText" class="input" rows="3" placeholder="识别结果在此显示，请核对后整理为下方余额表格。" hidden></textarea></div>
+<div class="field full"><label for="youyuBalanceText">可编辑的标准余额表格</label><textarea id="youyuBalanceText" class="input" rows="6" maxlength="160000" spellcheck="false" placeholder="账户名称,类型,分类,机构,归属,人民币余额"></textarea><small>类型填资产或负债；分类使用现有账本名称。每个账户一行；金额以元填写，最多两位小数。请勿上传银行卡号、验证码、账号密码。外币与证券持仓请使用各自流程。</small></div></div>
+<div class="youyu-actions"><button class="btn primary" id="youyuBalancePreview">预览并核对</button><button class="btn" id="youyuBalanceClear">清空</button></div>
+<p id="youyuImportStatus" role="status" aria-live="polite"></p><div id="youyuBalanceConfirmPanel" hidden><div id="youyuImportCounts" class="youyu-import-counts"></div><div class="table-wrap"><table><thead><tr><th>账户 / 分类</th><th>机构 / 归属</th><th>当前余额</th><th>新余额</th><th>处理结果</th></tr></thead><tbody id="youyuImportRows"></tbody></table></div><label class="youyu-check"><input id="youyuBatchConfirm" type="checkbox"> 我已核对所有记录、来源和金额，确认不会重复计算总额及分项，不会生成虚假流水。</label><button class="btn primary" id="youyuBalanceCommit" disabled>确认整批入账</button></div>
+</article>
+<article class="card section-card"><div class="section-head"><div><h2>余额导入记录</h2><p>最近 50 次成功批次；原始文件不会存入服务器。</p></div><button class="link-btn" id="youyuImportHistoryRefresh">刷新</button></div><div id="youyuImportHistory" role="status">等待加载</div></article>
+<article class="card section-card"><div class="section-head"><div><h2>账户来源与核对</h2><p>来源和归属仅为账本标签，不代表实际授权。核对时间由本系统记录。</p></div><button class="btn" id="youyuReload">刷新</button></div>
     <div class="table-wrap"><table><thead><tr><th>账户</th><th>来源 / 归属</th><th>人民币估值</th><th>上次余额核对</th></tr></thead><tbody id="youyuSourceRows"><tr><td colspan="4">等待加载</td></tr></tbody></table></div>
     <form id="youyuForm" class="youyu-reconcile"><h3>选择账户，补充来源或核对余额</h3>
       <div class="form-grid"><div class="field full"><label for="youyuAccount">账户</label><select id="youyuAccount" required></select></div>
@@ -727,18 +758,25 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
   </article>
   <article class="card section-card"><div class="section-head"><div><h2>账户安全</h2><p>不建议上传银行卡号、券商账号或登录凭据。退出后需要重新验证密码。</p></div><button class="btn" data-youyu-logout>退出登录</button></div></article>
 </section>
-<section class="view" id="fxView"><article class="card section-card"><div class="section-head"><div><h2>每日参考汇率</h2><p>1 单位外币折合人民币；用于资产估值，不代表银行成交价。</p></div><button class="btn" id="refreshFxBtn">立即同步</button></div><p id="fxStatus" role="status">等待加载</p><div id="fxRates"></div><p><a href="https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html" rel="noopener" target="_blank">数据来源：欧洲中央银行 ECB</a> · 根据欧元参考汇率交叉计算</p><p>每天北京时间 01:10 自动同步。周末及休市日沿用最近交易日报价。</p></article><article class="card section-card" style="margin-top:16px"><h2>汇率历史（最近 90 个报价日）</h2><div id="fxHistory">暂无记录</div><h2>最近自动同步记录</h2><div id="fxJobs">暂无记录</div></article></section></div>
+<section class="view" id="fxView"><div class="youyu-page-intro"><div><h2>数据中心 · 汇率管理</h2><p>参考汇率及自动更新记录。</p></div></div><nav class="youyu-subnav" aria-label="模块功能"><button class="btn" data-jump="data">智能导入与核对</button><button class="btn current" data-jump="fx">汇率管理</button></nav><article class="card section-card"><div class="section-head"><div><h2>每日参考汇率</h2><p>1 单位外币折合人民币；用于资产估值，不代表银行成交价。</p></div><button class="btn" id="refreshFxBtn">立即同步</button></div><p id="fxStatus" role="status">等待加载</p><div id="fxRates"></div><p><a href="https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html" rel="noopener" target="_blank">数据来源：欧洲中央银行 ECB</a> · 根据欧元参考汇率交叉计算</p><p>每天北京时间 01:10 自动同步。周末及休市日沿用最近交易日报价。</p></article><article class="card section-card" style="margin-top:16px"><h2>汇率历史（最近 90 个报价日）</h2><div id="fxHistory">暂无记录</div><h2>最近自动同步记录</h2><div id="fxJobs">暂无记录</div></article></section><section class="view" id="aiView"><div class="youyu-page-intro"><div><h2>AI 财富助手</h2><p>从真实家庭财富账本出发，查询、解释和核对；不自动发起交易。</p></div><button class="btn" id="youyuAiSettings"><i data-lucide="settings"></i>AI 设置</button></div><article class="card section-card youyu-ai-hero"><div><h2>今天想了解什么？</h2><p>请先确认账本数据完整。外部模型读取财务数据需明确授权，提问和实际写入仍由你确认。</p></div><button class="btn primary" data-ai-open><i data-lucide="sparkles"></i>开始对话</button></article><div class="youyu-ai-cards"><article class="card section-card"><h3>每日财富简报</h3><p>查询资产、负债、日终变化及异常。</p><button class="btn" data-ai-prompt="根据最新真实账本、日终快照和报价生成家庭财富简报，说明已确认事实和待核对数据。">生成简报</button></article><article class="card section-card"><h3>家庭财务体检</h3><p>关注现金储备、负债率、现金流和资产集中度。</p><button class="btn" data-ai-prompt="帮我做一次家庭财务体检，明确数据和计算口径，列出风险以及需要补充的资料。">开始体检</button></article><article class="card section-card"><h3>资产变化归因</h3><p>区分价格、汇率、资金进出及其他变化。</p><button class="btn" data-ai-prompt="近三个月净资产为什么变化？请区分持仓、汇率、资金流及其他变动，缺少数据明确说明。">分析变化</button></article><article class="card section-card"><h3>收支分析与记账</h3><p>查询分类支出，或者进入原有自然语言记账流程。</p><button class="btn" data-ai-prompt="分析本月收入、支出、现金流和预算情况，基于实际数据说明变化，不要编造信息。">分析现金流</button> <button class="link-btn" data-jump="transactions">记一笔</button></article></div></section><section class="view" id="settingsView"><div class="youyu-page-intro"><div><h2>系统设置</h2><p>管理通知、数据和访问安全。</p></div></div><article class="card section-card"><div class="section-head"><div><h2>访问与数据</h2><p>来源授权、汇率、账户安全。</p></div><button class="btn" data-youyu-logout>退出登录</button></div><button class="btn" data-jump="fx">汇率设置</button> <button class="btn" data-jump="data">来源与核对</button> <button class="btn" data-jump="ai">AI 财富助手设置</button></article><details class="card section-card" id="digestPanel" style="margin-top:20px">
+<summary style="cursor:pointer;font-weight:600">资产日报 <span id="digestState" style="font-weight:400;font-size:13px;color:var(--muted)">邮件设置</span></summary>
+<p>每天发送资产、负债、净资产及变动归因，附持仓涨跌和波动提醒。请核对收件人，邮件包含账户名称和金额。</p>
+<form id="digestForm" autocomplete="off">
+<fieldset disabled style="border:none;margin:0;padding:0;min-width:0;display:grid;gap:14px">
+<div class="field"><label for="digestTo">收件邮箱</label><input type="email" id="digestTo" required maxlength="254" placeholder="接收资产日报的邮箱"></div>
+<div class="field"><label for="digestFrom">发件邮箱（QQ、163、126 或 Gmail）</label><input type="email" id="digestFrom" required maxlength="254" placeholder="可与收件邮箱相同"></div>
+<div class="field"><label for="digestSecret">SMTP 授权码 / 应用专用密码</label><input type="password" id="digestSecret" autocomplete="new-password" maxlength="256" placeholder="请勿填写邮箱登录密码"></div>
+<div class="field"><label for="digestTime">每日发送时间（北京时间）</label><input id="digestTime" type="time" required step="60" value="09:00" style="min-width:0;max-width:100%"><small>若今天已发送或新时间已过，从明天起按新时间发送。</small></div>
+<label><input id="digestOn" type="checkbox" style="width:auto;height:auto"> 开启每日发送</label>
+<div style="display:flex;flex-wrap:wrap;gap:10px"><button class="btn primary" type="submit">保存设置</button><button class="btn" type="button" id="digestTest">发送测试邮件</button><button class="btn" type="button" id="digestResend">重发今日日报</button></div>
+</fieldset>
+<p id="digestHint" role="status"></p>
+</form>
+</details>
+</section></div>
 </main>
 </div>
-<nav aria-label="移动端导航" class="mobile-nav">
-<button class="active" data-view="dashboard"><i data-lucide="layout-dashboard"></i><span>总览</span></button>
-<button data-view="accounts"><i data-lucide="landmark"></i><span>资产</span></button>
-<button data-view="investments"><i data-lucide="trending-up"></i><span>投资</span></button>
-<button data-view="transactions"><i data-lucide="list-filter"></i><span>流水</span></button>
-<button data-view="budgets"><i data-lucide="gauge"></i><span>预算</span></button>
-<button data-view="reports"><i data-lucide="chart-no-axes-combined"></i><span>报告</span></button>
-<button data-view="data"><i data-lucide="database"></i><span>数据</span></button>
-<button data-view="fx"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18l-4-4M21 17H3l4 4"/></svg><span>汇率</span></button></nav>
+<nav aria-label="移动端导航" class="mobile-nav"><button class="active" data-view="dashboard"><i data-lucide="layout-dashboard"></i><span>总览</span></button><button data-view="accounts"><i data-lucide="wallet-cards"></i><span>资产</span></button><button data-view="transactions"><i data-lucide="arrow-left-right"></i><span>现金流</span></button><button data-view="investments"><i data-lucide="chart-no-axes-combined"></i><span>投资</span></button><button data-view="data"><i data-lucide="database"></i><span>数据</span></button><button data-view="ai"><i data-lucide="sparkles"></i><span>AI</span></button></nav>
 <div aria-labelledby="addModalTitle" aria-modal="true" class="modal-backdrop" id="addModal" role="dialog">
 <div class="modal">
 <div class="modal-head"><h2 id="addModalTitle">记一笔</h2><button aria-label="关闭" class="close" data-close="addModal"><i data-lucide="x"></i></button></div>
@@ -784,7 +822,7 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
 </aside>
 
 <div aria-live="polite" class="toast" id="toast" role="status"></div>
-<script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+
 
 <dialog id="shotDialog" aria-labelledby="shotTitle">
  <div class="section-head"><div><h2 id="shotTitle">导入持仓截图</h2><p>仅更新勾选的已有持仓。请核对股数、原币报价和日期。</p></div><button class="link-btn" id="shotClose">关闭</button></div>
@@ -811,6 +849,6 @@ body{line-height:1.6}.sidebar{background:#fff;color:var(--ink);border-right:1px 
  <div class="toolbar-right"><button type="button" class="btn" id="cashCancel">取消</button><button class="btn primary" id="cashSave">保存余额</button></div>
 </form>
 </dialog>
-<script src="/app/fm/app.js?v=youyu-1.0-rc1"></script>
+<script src="/app/fm/app.js?v=youyu-1.0-design-rc2"></script>
 </body>
 </html>

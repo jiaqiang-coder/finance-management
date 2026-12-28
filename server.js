@@ -995,7 +995,27 @@ const aiToolDefinitions=[
  aiTool('propose_transaction_update','仅当用户明确要求修改已存在的收入或支出流水时生成草案，不会写账。先通过cashflow查到准确id；不支持买卖证券/转账/还款',{id:aiProperty('integer','流水id'),category:aiProperty('string','新分类，选填'),amount:aiProperty('number','新的正数金额，选填'),merchant:aiProperty('string','新摘要，选填')},['id'])
 ];
 function aiJson(row){return JSON.stringify(row);}
-function aiAccountRows(){return db.prepare('SELECT id,name,kind,category,currency,original_value,value_cny,fx_mode,fx_updated_at,updated_at FROM active_accounts ORDER BY id LIMIT 500').all();}
+// Canonical wealth reporting categories; original user-defined category remains unchanged.
+// Investment books include their cash by construction; never count those again as deposits.
+function youyuAssetGroup(category,linked=false) {
+ const c=String(category||'');
+ if(linked)return 'stock';
+ if(/公积金|养老金|保险|养老|保障/.test(c))return 'pension';
+ if(/房产|不动产|住宅|住房/.test(c))return 'home';
+ if(/银行存款|活期|定期存款|现金|支付账户|微信|支付宝|货币基金/.test(c))return c.includes('货币基金')?'fund':'cash';
+ if(/股票|证券|ETF|etf|期权|投资账户|金融投资|投资资产/.test(c))return 'stock';
+ if(/基金|理财|债券/.test(c))return 'fund';
+ return 'other';
+}
+function youyuCashLike(row) {return row.kind==='asset'&&youyuAssetGroup(row.category,row.investment_linked)==='cash'&&!/定期|受限|冻结/.test(row.category);}
+function youyuGroupedAllocation(){
+ const names={cash:'现金与存款',stock:'股票与投资账户',fund:'基金与理财',home:'房产',pension:'保障与养老',other:'其他资产'};
+ const result=Object.fromEntries(Object.values(names).map(name=>[name,0]));
+ const rows=db.prepare("SELECT a.category,a.value_cny,b.account_id IS NOT NULL AS investment_linked FROM active_accounts a LEFT JOIN investment_books b ON b.account_id=a.id WHERE a.kind='asset'").all();
+ for(const a of rows)result[names[youyuAssetGroup(a.category,a.investment_linked)]]+=Number(a.value_cny);
+ return result;
+}
+function aiAccountRows(){return db.prepare('SELECT a.id,a.name,a.kind,a.category,a.currency,a.original_value,a.value_cny,a.fx_mode,a.fx_updated_at,a.updated_at,b.account_id IS NOT NULL AS investment_linked FROM active_accounts a LEFT JOIN investment_books b ON b.account_id=a.id ORDER BY a.id LIMIT 500').all().map(a=>({...a,wealth_group:youyuAssetGroup(a.category,a.investment_linked)}));}
 function aiPrepareAction(kind,id,changes,threadId,messageId){
  if(!Number.isSafeInteger(id)||id<=0)aiError('目标记录 id 无效');
  const table=kind==='account_category'?'active_accounts':'transactions',before=db.prepare('SELECT * FROM '+table+' WHERE id=?').get(id);if(!before)aiError('目标记录不存在');
@@ -1037,7 +1057,7 @@ async function aiRunTool(name,args,threadId,messageId){
  if(name==='portfolio_diagnosis')return aiPortfolioDiagnosis();
  if(name==='cashflow_diagnosis')return aiCashflowDiagnosis();
  if(name==='financial_diagnosis')return aiFinancialDiagnosis();
- if(name==='asset_summary'){await revalueAccounts();invSyncAll();const rows=aiAccountRows(),groups=Object.fromEntries(db.prepare("SELECT category,SUM(value_cny) value FROM active_accounts WHERE kind='asset' GROUP BY category").all().map(r=>[r.category,r.value]));return {asOf:now,currency:'CNY',...getSummary(),allocation:groups,accountCount:db.prepare('SELECT COUNT(*) n FROM active_accounts').get().n,formula:'净资产=总资产-全部负债，流动负债包括在全部负债内',classificationWarnings:rows.filter(a=>a.kind==='asset'&&['流动负债','长期负债'].includes(a.category)).map(a=>({id:a.id,name:a.name,warning:'分类为负债但性质为资产，汇总按性质计算，请先核对，勿当作有效资产配置建议'}))};}
+ if(name==='asset_summary'){await revalueAccounts();invSyncAll();const rows=aiAccountRows(),groups=Object.fromEntries(db.prepare("SELECT category,SUM(value_cny) value FROM active_accounts WHERE kind='asset' GROUP BY category").all().map(r=>[r.category,r.value]));return {asOf:now,currency:'CNY',...getSummary(),allocation:groups,wealthAllocation:youyuGroupedAllocation(),accountCount:db.prepare('SELECT COUNT(*) n FROM active_accounts').get().n,formula:'净资产=总资产-全部负债，流动负债包括在全部负债内',classificationWarnings:rows.filter(a=>a.kind==='asset'&&['流动负债','长期负债'].includes(a.category)).map(a=>({id:a.id,name:a.name,warning:'分类为负债但性质为资产，汇总按性质计算，请先核对，勿当作有效资产配置建议'}))};}
  if(name==='accounts'){await revalueAccounts();invSyncAll();return {asOf:now,rows:aiAccountRows(),limit:500,total:db.prepare('SELECT COUNT(*) n FROM active_accounts').get().n};}
  if(name==='investments'){const v=invOverview();return {asOf:now,latestJob:v.latestJob,providerConfigured:v.providerConfigured,books:v.books.map(b=>({id:b.id,name:b.name,complete:b.complete,missing:b.missing,cash:b.cash,netValueCny:b.netValueCny,unrealizedCny:b.unrealizedCny,realizedCny:b.realizedCny,positions:b.positions.filter(p=>p.quantity>0).slice(0,100).map(p=>({id:p.id,name:p.name,symbol:p.symbol,market:p.market,quantity:p.quantity,currency:p.currency,averageCost:p.averageCost,price:p.price,marketValueCny:p.marketValueCny,unrealizedCny:p.unrealizedCny,quoteDate:p.quoteDate,quoteSource:p.quoteSource}))}))};}
  if(name==='cashflow'){
@@ -1050,8 +1070,8 @@ async function aiRunTool(name,args,threadId,messageId){
   const expense=args.monthlyExpense,months=args.months;if(typeof expense!=='number'||!Number.isFinite(expense)||expense<=0||expense>1e10||!Array.isArray(months)||!months.length||months.length>4||months.some(m=>!Number.isInteger(m)||m<1||m>36))aiError('需要用户明确提供每月人民币必要开支，并选择1至36个月的储备方案');
   let fxWarning=null;try{await revalueAccounts();}catch(e){fxWarning=e.message;}invSyncAll();const books=invOverview().books;
   if(books.some(b=>!b.complete))aiError('部分投资账户估值或汇率缺失，现金总额不能完整核对，请先补齐');
-  const accountCash=db.prepare("SELECT category,value_cny FROM active_accounts WHERE kind='asset'").all().filter(a=>/现金|银行|支付/.test(a.category)).reduce((n,a)=>n+a.value_cny,0),investmentCash=books.reduce((n,b)=>n+b.cashValueCny,0),cash=invRound(accountCash+investmentCash);
-  return {asOf:now,currency:'CNY',cash,accountCash:invRound(accountCash),investmentCash:invRound(investmentCash),monthlyExpense:expense,coverageMonths:invRound(cash/expense),fxWarning,scenarios:months.map(m=>({months:m,reserve:invRound(expense*m),remainingCash:invRound(Math.max(0,cash-expense*m)),shortfall:invRound(Math.max(0,expense*m-cash))})),note:'仅作账本现金储备比较；投资账户现金是否可提取、账户是否重复、必要开支是否完整，需用户核对。不包含卖出股票或新增贷款。'};
+  const accountCash=db.prepare("SELECT a.kind,a.category,a.value_cny,b.account_id IS NOT NULL AS investment_linked FROM active_accounts a LEFT JOIN investment_books b ON b.account_id=a.id WHERE a.kind='asset'").all().filter(youyuCashLike).reduce((n,a)=>n+a.value_cny,0),investmentCash=books.reduce((n,b)=>n+b.cashValueCny,0),cash=invRound(accountCash+investmentCash);
+  return {asOf:now,currency:'CNY',cash,accountCash:invRound(accountCash),investmentCash:invRound(investmentCash),monthlyExpense:expense,coverageMonths:invRound(cash/expense),fxWarning,scenarios:months.map(m=>({months:m,reserve:invRound(expense*m),remainingCash:invRound(Math.max(0,cash-expense*m)),shortfall:invRound(Math.max(0,expense*m-cash))})),note:'仅作账本现金储备比较；已排除明确标记的定期存款、受限资金和理财；普通存款及投资账户现金是否可以随时提取、账户是否重复、必要开支是否完整，仍需用户核对。不包含卖出股票或新增贷款。'};
  }
  if(name==='asset_trend'){if(![7,30,90].includes(args.days))aiError('趋势范围只支持7/30/90天');invSyncAll();const trend=readTrend(args.days);return {asOf:now,firstDay:trend.firstDay,today:trend.today,points:trend.points,note:'只使用已存在日终快照；今日未结算。其他变动不等于投资收益。'};}
  if(name==='budgets'){const [from,to]=currentBudgetMonth();return {asOf:now,from,to,currency:'CNY',rows:db.prepare("SELECT b.category,b.monthly_limit,b.warning_threshold,COALESCE(SUM(t.expense_amount),0) spent FROM budgets b LEFT JOIN transactions t ON t.category=b.category AND t.occurred_on BETWEEN ? AND ? AND t.currency='CNY' GROUP BY b.id").all(from,to)};}
@@ -1133,7 +1153,7 @@ function aiCashflowDiagnosis(){
 async function aiFinancialDiagnosis(){
  let warning=null;try{await revalueAccounts();}catch(e){warning=e.message;}invSyncAll();
  const rows=aiAccountRows(),summary=getSummary(),portfolio=aiPortfolioDiagnosis(),cashflow=aiCashflowDiagnosis(),{facts,add}=aiFactCollector(),assets=rows.filter(a=>a.kind==='asset'),liabilities=rows.filter(a=>a.kind==='liability');
- const property=assets.filter(a=>/房产|住房/.test(a.category)).reduce((n,a)=>n+a.value_cny,0),restricted=assets.filter(a=>/受限|公积金/.test(a.category)).reduce((n,a)=>n+a.value_cny,0),bankCash=assets.filter(a=>/现金|银行|支付/.test(a.category)).reduce((n,a)=>n+a.value_cny,0),portfolioCash=portfolio.facts.find(f=>f.id==='portfolio_cash').value,knownCash=portfolioCash===null?null:bankCash+portfolioCash,currentDebt=liabilities.filter(a=>a.category==='流动负债').reduce((n,a)=>n+a.value_cny,0),classificationWarnings=rows.filter(a=>a.kind==='asset'&&['流动负债','长期负债'].includes(a.category)).map(a=>a.name+'：负债分类与资产性质矛盾，须核对后再采信净资产');
+ const property=assets.filter(a=>/房产|住房/.test(a.category)).reduce((n,a)=>n+a.value_cny,0),restricted=assets.filter(a=>/受限|公积金/.test(a.category)).reduce((n,a)=>n+a.value_cny,0),bankCash=assets.filter(youyuCashLike).reduce((n,a)=>n+a.value_cny,0),portfolioCash=portfolio.facts.find(f=>f.id==='portfolio_cash').value,knownCash=portfolioCash===null?null:bankCash+portfolioCash,currentDebt=liabilities.filter(a=>a.category==='流动负债').reduce((n,a)=>n+a.value_cny,0),classificationWarnings=rows.filter(a=>a.kind==='asset'&&['流动负债','长期负债'].includes(a.category)).map(a=>a.name+'：负债分类与资产性质矛盾，须核对后再采信净资产');
  add('assets','总资产',summary.assets);add('liabilities','全部负债',summary.liabilities);add('net_worth','净资产',summary.netWorth);add('debt_ratio','负债占总资产比例',summary.assets>0?summary.liabilities/summary.assets*100:null,'%');
  add('property_value','房产账面估值',property);add('property_weight','房产占总资产比例',summary.assets>0?property/summary.assets*100:null,'%');add('non_property_assets','非房产资产',summary.assets-property);add('restricted_assets','受限及公积金资产',restricted,'CNY','不作为可即时支取现金');
  add('bank_cash','现金类账户余额',bankCash);add('known_cash','账本现金（含投资账户现金）',knownCash,'CNY','投资现金是否可提、账户有无重复需核对；不含股票市值与受限资产');add('current_debt','流动负债账面余额',currentDebt,'CNY','不代表全部立即到期');add('cash_after_current_debt','若先偿还全部流动负债后的现金',knownCash===null?null:knownCash-currentDebt,'CNY','仅作情景比较，未假定所有流动负债当下到期');
@@ -1620,13 +1640,96 @@ async function digestApi(req,res,path){
 // Asynchronous persistence port for the data center. The SQL below belongs to
 // the SQLite adapter only. A future MySQL adapter must preserve these transaction semantics.
 function createDataCenterRepository(database) {
-  database.exec("CREATE TABLE IF NOT EXISTS youyu_account_sources (account_id INTEGER PRIMARY KEY REFERENCES accounts(id), institution TEXT NOT NULL DEFAULT '', owner_label TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS youyu_source_events (request_id TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id), action TEXT NOT NULL CHECK(action IN ('metadata','reconcile')), fingerprint TEXT NOT NULL, before_json TEXT NOT NULL, after_json TEXT NOT NULL, observed_at TEXT NOT NULL); CREATE INDEX IF NOT EXISTS youyu_events_account_time ON youyu_source_events(account_id,action,observed_at);");
+  database.exec("CREATE TABLE IF NOT EXISTS youyu_account_sources (account_id INTEGER PRIMARY KEY REFERENCES accounts(id), institution TEXT NOT NULL DEFAULT '', owner_label TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS youyu_source_events (request_id TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id), action TEXT NOT NULL CHECK(action IN ('metadata','reconcile')), fingerprint TEXT NOT NULL, before_json TEXT NOT NULL, after_json TEXT NOT NULL, observed_at TEXT NOT NULL); CREATE INDEX IF NOT EXISTS youyu_events_account_time ON youyu_source_events(account_id,action,observed_at); CREATE TABLE IF NOT EXISTS youyu_balance_imports (request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, created_at TEXT NOT NULL, result_json TEXT NOT NULL);");
   const select = "SELECT a.id,a.name,a.kind,a.category,a.currency,a.value_cny,a.original_value,a.fx_mode,a.fx_rate,a.fx_updated_at,a.updated_at,COALESCE(s.institution,'') AS institution,COALESCE(s.owner_label,'') AS owner_label,s.updated_at AS source_updated_at,b.account_id IS NOT NULL AS investment_linked,(SELECT MAX(e.observed_at) FROM youyu_source_events e WHERE e.account_id=a.id AND e.action='reconcile') AS last_reconciled,(SELECT COUNT(*) FROM youyu_source_events e WHERE e.account_id=a.id) AS event_count FROM active_accounts a LEFT JOIN youyu_account_sources s ON s.account_id=a.id LEFT JOIN investment_books b ON b.account_id=a.id";
   const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
-  function map(row) { return {...row, version:hash(row), can_reconcile: row.currency==='CNY' && !row.investment_linked}; }
+  function map(row) { return {...row, wealth_group:youyuAssetGroup(row.category,row.investment_linked), version:hash(row), can_reconcile: row.currency==='CNY' && !row.investment_linked}; }
   function get(id) { const row=database.prepare(select+' WHERE a.id=?').get(id); return row ? map(row) : null; }
   function fail(message,status=400) { const error=Error(message); error.status=status; throw error; }
+  // Balance snapshots are not transactions. All records in one confirmed batch
+  // are applied in one unit of work; no external call inside the transaction.
+  const normalizeName = value => value.normalize('NFKC').trim().toLowerCase();
+  const cleanImportText = (value, label, max, required=false) => {
+    if (typeof value!=='string'||value.trim().length>max||/[\u0000-\u001f\u007f]/.test(value)||required&&!value.trim()) fail(label+'无效');
+    return value.trim();
+  };
+  function normalizeImport(input) {
+    if (!input||!Array.isArray(input.rows)||input.rows.length<1||input.rows.length>200) fail('请提交 1 至 200 项余额');
+    const names=new Set();
+    return input.rows.map((r,i)=>{
+      if(!r||typeof r!=='object')fail('第 '+(i+1)+' 行格式无效');
+      const name=cleanImportText(r.name,'账户名称',100,true),category=cleanImportText(r.category,'资产类别',100,true);
+      const institution=cleanImportText(r.institution??'','来源机构',100),ownerLabel=cleanImportText(r.ownerLabel??'','归属',40);
+      if(!['asset','liability'].includes(r.kind))fail('第 '+(i+1)+' 行类型必须为资产或负债');
+      if(r.kind==='asset'&&/^(房贷|信用卡|贷款|流动负债|长期负债|其他负债)$/.test(category))fail('第 '+(i+1)+' 行负债分类不能登记为资产');
+      if(typeof r.amount!=='string'||!/^(0|[1-9]\d{0,9})(\.\d{1,2})?$/.test(r.amount))fail('第 '+(i+1)+' 行余额必须为人民币非负数值，最多两位小数');
+      const [whole,frac='']=r.amount.split('.'), minor=Number(whole)*100+Number(frac.padEnd(2,'0'));
+      const key=normalizeName(name);if(names.has(key))fail('批次内账户名称重复：'+name+'；请确保同一账户仅有一行',409);names.add(key);
+      return {name,kind:r.kind,category,institution,ownerLabel,minor};
+    });
+  }
+  function importPlan(rows) {
+    const list=database.prepare(select+' ORDER BY a.id').all().map(map);
+    const deleted=database.prepare('SELECT name FROM accounts WHERE deleted_at IS NOT NULL').all();
+    const plan=rows.map(row=>{
+      const matches=list.filter(a=>normalizeName(a.name)===normalizeName(row.name));
+      const base={...row,accountId:null,version:null,beforeMinor:null,action:'create',reason:''};
+      if(!matches.length) {
+        if(deleted.some(a=>normalizeName(a.name)===normalizeName(row.name)))return {...base,action:'conflict',reason:'存在同名已删除账户，请先恢复或改名'};
+        return base;
+      }
+      if(matches.length!==1)return {...base,action:'conflict',reason:'存在多个同名账户，请先区分账户名称'};
+      const a=matches[0];const current={...base,accountId:a.id,version:a.version,beforeMinor:Math.round(Number(a.value_cny)*100)};
+      if(!a.can_reconcile)return {...current,action:'conflict',reason:'外币或投资账本账户不能直接覆盖余额'};
+      if(a.kind!==row.kind||a.category!==row.category)return {...current,action:'conflict',reason:'现有账户类型或分类不符，请核对'};
+      if(a.institution&&row.institution&&a.institution!==row.institution)return {...current,action:'conflict',reason:'现有来源机构不符，请核对'};
+      if(a.owner_label&&row.ownerLabel&&a.owner_label!==row.ownerLabel)return {...current,action:'conflict',reason:'现有归属不符，请核对'};
+      const noChange=a.value_cny===row.minor/100&&a.original_value===row.minor/100&&(!row.institution||a.institution===row.institution)&&(!row.ownerLabel||a.owner_label===row.ownerLabel);
+      return {...current,action:noChange?'duplicate':'update',reason:noChange?'余额及来源未变化':''};
+    });
+    const counts={created:0,updated:0,duplicates:0,conflicts:0};
+    for(const item of plan)counts[{create:'created',update:'updated',duplicate:'duplicates',conflict:'conflicts'}[item.action]]++;
+    return {rows:plan,counts,previewHash:hash(plan)};
+  }
+  async function previewImport(input) {return importPlan(normalizeImport(input));}
+  async function commitImport(input) {
+    const rows=normalizeImport(input);
+    if(input.confirm!==true||typeof input.requestId!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(input.requestId)||typeof input.previewHash!=='string'||!/^[a-f0-9]{64}$/.test(input.previewHash))fail('请选择并确认已预览的批次');
+    const fingerprint=hash([rows,input.previewHash]);
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      const prior=database.prepare('SELECT fingerprint,result_json FROM youyu_balance_imports WHERE request_id=?').get(input.requestId);
+      if(prior) {
+        if(prior.fingerprint!==fingerprint)fail('请求编号已用于不同批次',409);
+        const result=JSON.parse(prior.result_json);database.exec('COMMIT');return {...result,repeated:true};
+      }
+      const plan=importPlan(rows);
+      if(plan.previewHash!==input.previewHash)fail('账户数据已变化，请重新预览',409);
+      if(plan.counts.conflicts)fail('存在待处理冲突，未写入任何账户',409);
+      const now=new Date().toISOString(),affected=[];
+      for(const [index,item] of plan.rows.entries()){
+        if(item.action==='duplicate')continue;
+        const before=item.accountId===null?null:get(item.accountId);
+        let id=item.accountId;
+        if(item.action==='create'){
+          id=Number(database.prepare("INSERT INTO accounts(name,kind,category,currency,value_cny,original_value,update_method,note,fx_mode,fx_rate) VALUES(?,?,?,'CNY',?,?,'智能导入','','auto',1)").run(item.name,item.kind,item.category,item.minor/100,item.minor/100).lastInsertRowid);
+        }else{
+          database.prepare("UPDATE accounts SET value_cny=?,original_value=?,update_method='智能导入',updated_at=CURRENT_TIMESTAMP WHERE id=?").run(item.minor/100,item.minor/100,id);
+        }
+        const institution=item.institution||before?.institution||'',owner=item.ownerLabel||before?.owner_label||'';
+        if(institution||owner)database.prepare("INSERT INTO youyu_account_sources(account_id,institution,owner_label,updated_at) VALUES(?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET institution=excluded.institution,owner_label=excluded.owner_label,updated_at=excluded.updated_at").run(id,institution,owner,now);
+        const after=get(id);
+        database.prepare("INSERT INTO youyu_source_events(request_id,account_id,action,fingerprint,before_json,after_json,observed_at) VALUES(?,?,'reconcile',?,?,?,?)").run('batch:'+input.requestId+':'+index,id,hash(item),JSON.stringify(before),JSON.stringify({...after,submitted_minor:item.minor,batch_id:input.requestId}),now);
+        affected.push(id);
+      }
+      const result={ok:true,requestId:input.requestId,created:plan.counts.created,updated:plan.counts.updated,duplicates:plan.counts.duplicates,affected,createdAt:now};
+      database.prepare('INSERT INTO youyu_balance_imports(request_id,fingerprint,created_at,result_json) VALUES(?,?,?,?)').run(input.requestId,fingerprint,now,JSON.stringify(result));
+      database.exec('COMMIT');return result;
+    }catch(error){database.exec('ROLLBACK');throw error;}
+  }
+  async function importHistory(){return database.prepare('SELECT result_json FROM youyu_balance_imports ORDER BY created_at DESC,request_id DESC LIMIT 50').all().map(r=>JSON.parse(r.result_json));}
   return {
+    previewImport, commitImport, importHistory,
     async list() { return database.prepare(select+' ORDER BY a.kind,a.value_cny DESC,a.id').all().map(map); },
     async apply(id,input) {
       if (!Number.isSafeInteger(id)||id<1||!input||typeof input!=='object'||Array.isArray(input)) fail('账户或请求无效');
@@ -1690,6 +1793,17 @@ async function api(req, res, pathname, searchParams) {
   if (!isAuthenticated(req)) return json(res, 401, { error: '请先登录' });
 
   if (pathname==='/api/data-center' && req.method==='GET') return json(res,200,{accounts:await dataCenterRepository.list()});
+  if (pathname==='/api/data-center/imports' && req.method==='GET') return json(res,200,{batches:await dataCenterRepository.importHistory()});
+  if (['/api/data-center/imports/preview','/api/data-center/imports/commit'].includes(pathname)&&req.method==='POST') {
+    try {
+      const body=await readBody(req,220000);
+      return json(res,200,pathname.endsWith('/preview')?await dataCenterRepository.previewImport(body):await dataCenterRepository.commitImport(body));
+    }catch(error){
+      if([400,404,409].includes(error.status))return json(res,error.status,{error:error.message});
+      if(['JSON 格式无效','请求体过大'].includes(error.message))return json(res,400,{error:error.message});
+      console.error('Balance import failed');return json(res,500,{error:'导入失败，未完成的批次已回滚'});
+    }
+  }
   const dataAccount=pathname.match(/^\/api\/data-center\/accounts\/(\d+)$/);
   if (dataAccount && req.method==='POST') {
     try { return json(res,200,await dataCenterRepository.apply(Number(dataAccount[1]),await readBody(req,16000))); }
@@ -1748,8 +1862,8 @@ async function api(req, res, pathname, searchParams) {
   if (pathname === '/api/accounts' && req.method === 'GET') {
     let fx=null,warning=null;try{fx=await revalueAccounts();}catch(e){warning=e.message;}
     invSyncAll();
-    const accounts=db.prepare('SELECT a.*, b.account_id IS NOT NULL AS investment_linked FROM active_accounts a LEFT JOIN investment_books b ON b.account_id=a.id ORDER BY kind,value_cny DESC').all();
-    for(const a of accounts)if(a.investment_linked)a.bookVersion=invBookVersion(a.id);
+    const accounts=db.prepare('SELECT a.*, b.account_id IS NOT NULL AS investment_linked, COALESCE(s.institution,\'\') AS institution, COALESCE(s.owner_label,\'\') AS owner_label, (SELECT MAX(e.observed_at) FROM youyu_source_events e WHERE e.account_id=a.id AND e.action=\'reconcile\') AS last_reconciled FROM active_accounts a LEFT JOIN investment_books b ON b.account_id=a.id LEFT JOIN youyu_account_sources s ON s.account_id=a.id ORDER BY kind,value_cny DESC').all();
+    for(const a of accounts){a.wealth_group=youyuAssetGroup(a.category,a.investment_linked);if(a.investment_linked)a.bookVersion=invBookVersion(a.id);}
     const deleted=db.prepare('SELECT id,name,kind,category,value_cny,deleted_at FROM accounts WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC').all();
     return json(res,200,{accounts,deleted,fx,fxWarning:warning});
   }

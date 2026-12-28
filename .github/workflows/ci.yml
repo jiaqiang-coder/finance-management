@@ -27,6 +27,18 @@ jobs:
           node-version: '24'
       - name: Application regression tests
         run: npm test
+      - name: Youyu browser acceptance (synthetic data)
+        env:
+          YOUYU_QA_DIR: ${{ runner.temp }}/youyu-qa
+        run: node tests/test_youyu_browser.cjs
+      - name: Upload synthetic UI screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: youyu-ui-qa
+          path: ${{ runner.temp }}/youyu-qa/*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Deployment regression tests
         run: |
           bash -n scripts/install-auto-deploy.sh

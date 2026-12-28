@@ -70,6 +70,52 @@ with tempfile.TemporaryDirectory() as directory:
             assert db.execute('SELECT COUNT(*) FROM youyu_source_events').fetchone()[0]==2
             after=json.loads(db.execute("SELECT after_json FROM youyu_source_events WHERE action='reconcile'").fetchone()[0])
             assert after['submitted_minor']==120001
+        # Unified balance import: previews never write; conflicts and stale versions
+        # reject the entire batch; retries do not create a second account or cashflow.
+        prefix='data-center/imports'
+        def batchrow(name, category, amount, kind='asset', institution='招商银行', owner='家庭'):
+            return {'name':name,'kind':kind,'category':category,'amount':amount,'institution':institution,'ownerLabel':owner}
+        rows=[batchrow('Contract test bank','银行存款','1200.11'),batchrow('Contract fund','基金','700.25'),batchrow('Contract mortgage','房贷','500.00','liability','银行')]
+        call(prefix+'/preview',{'rows':rows},expected=401,auth=False)
+        preview=call(prefix+'/preview',{'rows':rows})[0]
+        assert preview['counts']=={'created':2,'updated':1,'duplicates':0,'conflicts':0}
+        assert len(call('data-center')[0]['accounts'])==1
+        call(prefix+'/preview',{'rows':[rows[0],rows[0]]},expected=409)
+        call(prefix+'/preview',{'rows':[{**rows[0],'amount':'1.001'}]},expected=400)
+        call(prefix+'/preview',{'rows':[{**rows[2],'kind':'asset'}]},expected=400)
+        def confirm(rows,plan):
+            return {'rows':rows,'previewHash':plan['previewHash'],'requestId':secrets.token_hex(16),'confirm':True}
+        stale_request=confirm(rows,preview)
+        call(endpoint,body('reconcile',row()['version'],amount='1200.02'))
+        call(prefix+'/commit',stale_request,expected=409)
+        assert len(call('data-center')[0]['accounts'])==1
+        preview=call(prefix+'/preview',{'rows':rows})[0]
+        request=confirm(rows,preview)
+        call(prefix+'/commit',{**request,'confirm':False},expected=400)
+        result=call(prefix+'/commit',request)[0]
+        assert result['created']==2 and result['updated']==1
+        assert call(prefix+'/commit',request)[0]['repeated']
+        call(prefix+'/commit',{**request,'rows':[{**rows[0],'amount':'999.00'},*rows[1:]]},expected=409)
+        accounts=call('accounts')[0]['accounts']
+        assert len(accounts)==3
+        assert next(a for a in accounts if a['name']=='Contract fund')['wealth_group']=='fund'
+        assert next(a for a in accounts if a['name']=='Contract fund')['institution']=='招商银行'
+        summary=call('summary')[0]
+        assert abs(summary['assets']-1900.36)<0.000001 and summary['liabilities']==500
+        assert abs(summary['netWorth']-1400.36)<0.000001
+        assert call('transactions')[0]['transactions']==[]
+        assert call(prefix+'/preview',{'rows':rows})[0]['counts']['duplicates']==3
+        conflict_rows=[batchrow('Contract fund','银行存款','5'),batchrow('Must not be created','银行存款','2')]
+        conflict=call(prefix+'/preview',{'rows':conflict_rows})[0]
+        assert conflict['counts']['conflicts']==1
+        call(prefix+'/commit',confirm(conflict_rows,conflict),expected=409)
+        assert len(call('accounts')[0]['accounts'])==3
+        assert len(call(prefix)[0]['batches'])==1
+        with sqlite3.connect(app/'data/hengzi.db') as db:
+            assert db.execute('SELECT COUNT(*) FROM youyu_balance_imports').fetchone()[0]==1
+            assert db.execute("SELECT COUNT(*) FROM youyu_source_events WHERE request_id LIKE 'batch:%'").fetchone()[0]==3
+            assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
+        print('PASS balance import: preview, atomic conflict rollback, stale version, explicit confirmation, exact amount, retry, scope and no synthetic cashflow')
         call('logout',{})
         call('data-center',expected=401)
         for _ in range(8): call('login',{'password':secrets.token_hex(12)},expected=401,auth=False)

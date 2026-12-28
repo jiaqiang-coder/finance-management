@@ -1,13 +1,15 @@
 var editingAccountId = null;
 const titles = {
-  dashboard: '财富总览',
+  dashboard: '总览',
   data: '数据中心',
-  investments: '金融投资',
-  fx:'汇率管理',
-  accounts: '资产账户',
-  transactions: '收支流水',
-  budgets: '预算预警',
-  reports: '分析报告'
+  investments: '投资与风险',
+  fx:'数据中心 · 汇率',
+  accounts: '资产与负债',
+  transactions: '收支与现金流',
+  budgets: '收支与现金流 · 预算',
+  reports: '财富分析',
+  ai:'AI 财富助手',
+  settings:'系统设置'
 };
 
 const state = {
@@ -52,20 +54,29 @@ function showToast(message) {
   window.hengziToastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
 }
 
-function switchView(name) {
-  document.querySelectorAll('.view').forEach(view => view.classList.toggle('active', view.id === `${name}View`));
-  document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('active', button.dataset.view === name));
-  document.getElementById('pageTitle').textContent = titles[name];
+function markWealthNav(name,tab){
+  const active=name==='budgets'?'transactions':name==='fx'?'data':name==='reports'?({assets:'accounts',cash:'transactions',investment:'investments'}[tab]||'accounts'):name;
+  document.querySelectorAll('[data-view]').forEach(button=>{
+    button.classList.toggle('active',button.dataset.view===active);
+    if(button.dataset.view===active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
+  });
+}
+function switchView(name,tab) {
+  if(!titles[name])return;
+  document.querySelectorAll('.view').forEach(view => view.classList.toggle('active', view.id === name+'View'));
+  const reportTab=tab||document.querySelector('[data-report-tab].active')?.dataset.reportTab||'assets';
+  markWealthNav(name,reportTab);
+  document.getElementById('pageTitle').textContent = name==='reports'?({assets:'资产与负债 · 分析',cash:'收支与现金流 · 分析',investment:'投资与风险 · 分析'}[reportTab]):titles[name];
   document.querySelector('.top-actions').hidden=name!=='transactions';
-  if(name==='investments')loadInvestments();
-  if(name==='data')loadDataCenter().catch(e=>showToast(e.message));
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-  if (name === 'dashboard') loadTrend();
-  if (name === 'fx') loadFxManagement().catch(e=>showToast(e.message));
-  if (name === 'accounts') loadAccounts();
-  if (name === 'transactions') loadTransactions();
-  if (name === 'budgets') loadBudgets();
-  if(name==='reports')openReport(document.querySelector('[data-report-tab].active')?.dataset.reportTab||'assets');
+  window.scrollTo({top:0,behavior:'smooth'});
+  if(name==='investments'){renderWealthStress();return loadInvestments();}
+  if(name==='data')return Promise.all([loadDataCenter(),loadBalanceHistory()]).catch(e=>showToast(e.message));
+  if(name==='dashboard'){renderFamilyDashboard();return loadTrend();}
+  if(name==='fx')return loadFxManagement().catch(e=>showToast(e.message));
+  if(name==='accounts')return loadAccounts().catch(e=>showToast(e.message));
+  if(name==='transactions')return loadTransactions().catch(e=>showToast(e.message));
+  if(name==='budgets')return loadBudgets().catch(e=>showToast(e.message));
+  if(name==='reports')return openReport(reportTab);
 }
 
 function openModal(id) {
@@ -78,6 +89,7 @@ function closeModal(id) {
 
 async function loadSummary() {
   const summary = await api('/app/fm/api/summary');
+  state.wealthSummary=summary;
   const values = document.querySelectorAll('#dashboardView .metric-value');
   values[0].textContent = money.format(summary.netWorth);
   values[1].textContent = money.format(summary.assets);
@@ -85,9 +97,10 @@ async function loadSummary() {
   values[3].textContent = money.format(summary.disposable);
   values[0].closest('.metric').querySelector('.metric-foot').textContent = '人民币 · 当前账户余额';
   values[1].closest('.metric').querySelector('.metric-foot').textContent = '按账户当前人民币价值汇总';
-  values[2].closest('.metric').querySelector('.metric-foot').textContent = '按当前负债账户汇总';
+  values[2].closest('.metric').querySelector('.metric-foot').textContent = summary.assets>0?'资产负债率 '+(100*summary.liabilities/summary.assets).toFixed(1)+'%':'尚无可计算的资产负债率';
   const foot = values[3].closest('.metric').querySelector('.metric-foot');
   foot.textContent = `人民币 · 收入 ${money.format(summary.income)} · 支出 ${money.format(summary.expense)}`;
+  renderFamilyDashboard();
 }
 
 function accountIcon(category) {
@@ -131,6 +144,7 @@ async function loadAccounts() {
     const value = account.kind === 'liability' ? -account.value_cny : account.value_cny;
     return `<tr>
       <td><div class="account-cell"><i class="account-icon ${tone}"><span>${label}</span></i><div><strong>${escapeHtml(account.name)}</strong><small>${escapeHtml(account.note)}</small></div></div></td>
+      <td>${escapeHtml(account.institution||'未标记')}<br><small>${escapeHtml(account.owner_label||'未标记归属')}</small></td>
       <td><span class="tag ${account.kind === 'liability' ? 'warn' : ''}">${escapeHtml(account.category)}</span></td>
       <td>${escapeHtml(account.currency)}<br><small>${Number(account.original_value).toLocaleString('zh-CN')}</small></td>
       <td>${escapeHtml(account.update_method)}${account.fx_mode==='auto'&&account.fx_rate?`<br><small>汇率 ${Number(account.fx_rate).toFixed(6)} · ${escapeHtml(account.fx_updated_at||'')}</small>`:''}</td>
@@ -140,10 +154,10 @@ async function loadAccounts() {
   }).join('');
   const assetTotal = state.accounts.filter(account => account.kind === 'asset').reduce((sum, account) => sum + account.value_cny, 0);
   const liabilityTotal = state.accounts.filter(account => account.kind === 'liability').reduce((sum, account) => sum + account.value_cny, 0);
-  const propertyTotal = state.accounts.filter(a => a.kind === 'asset' && /房产|受限|债权/.test(a.category)).reduce((n,a)=>n+a.value_cny,0);
+  const cashTotal = state.accounts.filter(a=>a.kind==='asset' && wealthGroup(a)==='cash').reduce((n,a)=>n+Number(a.value_cny),0);
   const summaryValues = document.querySelectorAll('.accounts-summary strong');
-  summaryValues[0].textContent = money.format(assetTotal - propertyTotal);
-  summaryValues[1].textContent = money.format(propertyTotal);
+  summaryValues[0].textContent = money.format(cashTotal);
+  summaryValues[1].textContent = money.format(assetTotal-cashTotal);
   summaryValues[2].textContent = money.format(liabilityTotal);
   const removed=payload.deleted||[];
   el('deletedAccounts').hidden=!removed.length;
@@ -153,12 +167,29 @@ async function loadAccounts() {
   document.querySelectorAll('[data-restore-account]').forEach(btn=>btn.onclick=()=>changeAccountStatus(removed.find(a=>a.id===Number(btn.dataset.restoreAccount)),true));
   document.querySelectorAll('[data-edit-account]').forEach(btn=>btn.addEventListener('click',()=>openAccountEditor(Number(btn.dataset.editAccount))));
   document.querySelectorAll('[data-jump-investment]').forEach(b=>b.onclick=()=>switchView('investments'));
+  refreshWealthOwnerFilter();
   applyAccountFilters();
   renderAllocation();
+  renderFamilyDashboard();renderWealthStress();
+  const read=el('youyuReadStatus');if(read)read.textContent='账本读取 '+new Date().toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit'});
   fillAccountSelect();
 }
 
-function applyAccountFilters(){const keyword=document.getElementById('accountSearch').value.toLowerCase(),kind=document.getElementById('accountKindFilter')?.value||'全部类型';document.querySelectorAll('#accountsTable tbody tr').forEach((row,i)=>{const a=state.accounts[i],matches=kind==='全部类型'||(kind==='负债'?a?.kind==='liability':kind==='投资资产'?/股票|基金|投资/.test(a?.category||''):/现金|银行|支付/.test(a?.category||''));row.hidden=!row.textContent.toLowerCase().includes(keyword)||!matches;});}
+function refreshWealthOwnerFilter(){
+ const select=el('youyuOwnerFilter');if(!select)return;
+ const old=select.value,owners=[...new Set(state.accounts.map(a=>a.owner_label||'未标记'))].sort();
+ select.innerHTML='<option value="">全部归属</option>'+owners.map(owner=>'<option value="'+escapeHtml(owner)+'">'+escapeHtml(owner)+'</option>').join('');
+ select.value=owners.includes(old)?old:'';
+}
+function applyAccountFilters(){
+ const keyword=el('accountSearch').value.toLowerCase(),kind=el('accountKindFilter')?.value||'全部类型',owner=el('youyuOwnerFilter')?.value||'';
+ const groups={'现金账户':'cash','投资资产':'stock','基金与理财':'fund','房产':'home','保障与养老':'pension','其他资产':'other'};
+ document.querySelectorAll('#accountsTable tbody tr').forEach((row,i)=>{
+   const a=state.accounts[i];if(!a){row.hidden=true;return;}
+   const matches=kind==='全部类型'||(kind==='负债'?a.kind==='liability':a.kind==='asset'&&wealthGroup(a)===groups[kind]);
+   row.hidden=!row.textContent.toLowerCase().includes(keyword)||!matches||Boolean(owner&&(a.owner_label||'未标记')!==owner);
+ });
+}
 
 function labelForType(type) {
   return { income: '收入', expense: '支出', transfer: '转账', trade: '证券交易', repayment: '还款' }[type] || type;
@@ -421,7 +452,41 @@ function bindLedger(){
 }
 
 function refreshIcons() {
-  if (window.lucide) window.lucide.createIcons({ attrs: { 'stroke-width': 1.8 } });
+  if(!document.createElementNS)return;
+  // Local, fixed outline glyphs. No remote script executes in the authenticated app.
+  const paths={
+    'layout-dashboard':'M3 3h7v7H3z M14 3h7v11h-7z M3 14h7v7H3z M14 18h7v3h-7z',
+    'wallet-cards':'M3 6h18v13H3z M3 9h18 M15 14h4', 'wallet':'M3 5h17v15H3z M15 10h7v5h-7z',
+    'arrow-left-right':'M4 7h16m-5 -5 5 5-5 5 M20 17H4m5-5-5 5 5 5',
+    'building-2':'M4 21V3h12v18 M16 9h4v12 M2 21h20 M7 7h2m3 0h1 M7 11h2m3 0h1 M7 15h2m3 0h1',
+    'landmark':'M2 10L12 3l10 7H2 M4 10v9m5-9v9m6-9v9m5-9v9 M2 21h20',
+    'chart-line':'M3 3v18h18 M6 15l5-5 4 3 6-7',
+    'chart-no-axes-combined':'M4 17v4 M9 12v9 M14 15v6 M19 7v14 M3 11l6-5 5 3 7-6',
+    'database':'M3 5c0-2 4-3 9-3s9 1 9 3-4 3-9 3-9-1-9-3z M3 5v14c0 2 4 3 9 3s9-1 9-3V5 M3 12c0 2 4 3 9 3s9-1 9-3',
+    'sparkles':'M12 2l2.5 6.5L21 11l-6.5 2.5L12 20l-2.5-6.5L3 11l6.5-2.5z M20 2v4m-2-2h4 M3 18v4m-2-2h4',
+    'settings':'M10 3h4l1 3 3 1 3 2-1 4 1 3-3 2-3 1-1 3h-4l-1-3-3-1-3-2 1-3-1-4 3-2 3-1z M12 9a3 3 0 1 0 .001 6A3 3 0 0 0 12 9z',
+    'settings-2':'M4 7h16 M4 17h16 M8 4v6 M16 14v6',
+    'log-out':'M10 3H3v18h7 M8 12h13 M16 7l5 5-5 5',
+    'plus':'M12 5v14 M5 12h14','x':'M6 6l12 12 M18 6L6 18',
+    'search':'M10 3a7 7 0 1 0 .001 14A7 7 0 0 0 10 3z M15 15l6 6',
+    'receipt':'M5 3h14v18l-3-2-4 2-4-2-3 2z M8 8h8 M8 12h8 M8 16h5',
+    'receipt-text':'M5 3h14v18l-3-2-4 2-4-2-3 2z M8 8h8 M8 12h8 M8 16h5',
+    'file-up':'M5 3h9l5 5v13H5z M14 3v6h5 M12 18v-7 M9 14l3-3 3 3',
+    'file-down':'M5 3h9l5 5v13H5z M14 3v6h5 M12 11v7 M9 15l3 3 3-3',
+    'download':'M12 3v13 M7 11l5 5 5-5 M4 17v4h16v-4',
+    'circle-dollar-sign':'M12 2a10 10 0 1 0 .001 20A10 10 0 0 0 12 2z M12 6v12 M15 8h-5a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H9',
+    'target':'M12 2a10 10 0 1 0 .001 20A10 10 0 0 0 12 2z M12 6a6 6 0 1 0 .001 12A6 6 0 0 0 12 6z M12 10v4',
+    'circle-gauge':'M12 2a10 10 0 1 0 .001 20A10 10 0 0 0 12 2z M6 14a6 6 0 0 1 12 0 M12 14l4-5',
+    'shield-check':'M12 2l8 4v6c0 5-4 8-8 10-4-2-8-5-8-10V6z M8 12l3 3 5-6',
+    'scan-line':'M3 8V3h5 M16 3h5v5 M21 16v5h-5 M8 21H3v-5 M4 12h16',
+    'mic':'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z M5 11a7 7 0 0 0 14 0 M12 18v4 M8 22h8'
+  };
+  for(const item of document.querySelectorAll('i[data-lucide]')){
+    const name=item.getAttribute('data-lucide'),path=paths[name]||'M5 12h14 M12 5v14';
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    for(const [k,v] of Object.entries({viewBox:'0 0 24 24',width:'20',height:'20',fill:'none',stroke:'currentColor','stroke-width':'1.8','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',class:'lucide lucide-'+name}))svg.setAttribute(k,v);
+    const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',path);svg.append(p);item.replaceWith(svg);
+  }
 }
 
 function bindEvents() {
@@ -525,12 +590,14 @@ async function start() {
   bindInvestments();
   bindAssistant();
   bindDataCenter();
+  bindWealthFeatures();
   document.querySelectorAll('[data-report-tab]').forEach(b=>b.onclick=()=>openReport(b.dataset.reportTab));
   document.getElementById('accountKindFilter').addEventListener('change',applyAccountFilters);
   document.getElementById('accountSearch').addEventListener('input',applyAccountFilters);
   window.addEventListener('resize',()=>{if(document.getElementById('dashboardView').classList.contains('active'))renderTrend();});
   refreshIcons();
-  await Promise.all([loadSummary(), loadAccounts(), loadTransactions(), loadBudgets(), loadTrend()]);
+  await loadAccounts();
+  await Promise.all([loadSummary(), loadTransactions(), loadBudgets(), loadTrend()]);
   document.querySelector('.sync').textContent='已从服务器读取数据';
 }
 
@@ -639,7 +706,7 @@ function setupAccountForm() {
  <form id="accountForm"><div class="modal-body"><div class="form-grid">
  <div class="field full"><label for="accountName">账户名称</label><input class="input" id="accountName" required maxlength="100" placeholder="例如：工资银行卡"></div>
  <div class="field"><label for="accountKind">账户性质</label><select id="accountKind"><option value="asset">资产</option><option value="liability">负债</option></select></div>
- <div class="field"><label for="accountCategory">分类</label><select id="accountCategory"><option>银行存款</option><option>支付账户</option><option>房产</option><option>股票</option><option>基金</option><option>定期存款</option><option>银行理财</option><option>黄金</option><option>公积金</option><option>养老金</option><option>保险现金价值</option><option>企业股权</option><option>其他实物</option><option>受限资产</option><option>债权</option><option>长期负债</option><option>流动负债</option><option>其他</option></select></div>
+ <div class="field"><label for="accountCategory">分类</label><select id="accountCategory"><option>银行存款</option><option>支付账户</option><option>房产</option><option>股票</option><option>基金</option><option>定期存款</option><option>银行理财</option><option>现金</option><option>货币基金</option><option>债券</option><option>ETF</option><option>黄金</option><option>数字资产</option><option>汽车</option><option>房贷</option><option>信用卡</option><option>公积金</option><option>养老金</option><option>保险现金价值</option><option>企业股权</option><option>其他实物</option><option>受限资产</option><option>债权</option><option>长期负债</option><option>流动负债</option><option>其他</option></select></div>
  <div class="field"><label for="accountCurrency">币种</label><select id="accountCurrency"><option>CNY</option><option>USD</option><option>HKD</option></select></div>
  <div class="field"><label for="accountOriginal">原币金额</label><input class="input" id="accountOriginal" type="number" min="0" step="0.01" required value="0"></div>
  <div class="field full"><label for="accountFxMode">折算方式</label><select id="accountFxMode"><option value="auto">官方每日汇率自动折算</option><option value="manual">手动填写人民币价值</option></select><small id="accountFxStatus" role="status"></small></div><div class="field full"><label for="accountValue">人民币价值</label><input class="input" id="accountValue" type="number" min="0" step="0.01" required value="0"><small>资产和负债均填写正数。自动模式由服务器按官方参考汇率折算。</small></div>
@@ -760,6 +827,7 @@ async function loadTrend(day){
     date.value=payload.detail?.day||'';
     trendElement('trendDateLabel').hidden=!payload.points.length;
     renderTrend();
+    renderWealthNetChange();
   }catch(error){
     if(request!==trendRequest)return;
     trendData=null;
@@ -791,6 +859,7 @@ function holdingSeries(books,calendar,history,days){
  }).filter(p=>series.some(m=>m.keys().next().value<=p.day));
 }
 function openReport(tab){
+ if(el('reportsView')?.classList?.contains('active')){markWealthNav('reports',tab);el('pageTitle').textContent=({assets:'资产与负债 · 分析',cash:'收支与现金流 · 分析',investment:'投资与风险 · 分析'}[tab]||titles.reports);}
  document.querySelectorAll('[data-report-tab]').forEach(b=>b.classList.toggle('active',b.dataset.reportTab===tab));
  for(const name of ['assets','cash','investment'])el(name==='assets'?'assetAnalysisPanel':name+'AnalysisPanel').hidden=name!==tab;
  if(tab==='investment')return loadPortfolioReport();
@@ -1353,15 +1422,243 @@ function bindDataCenter() {
   el('youyuReload').addEventListener('click',()=>loadDataCenter().catch(error=>showToast(error.message)));
   el('youyuForm').addEventListener('submit',event=>{event.preventDefault();saveDataCenter('reconcile');});
   el('youyuMetadata').addEventListener('click',()=>saveDataCenter('metadata'));
-  document.querySelectorAll('[data-youyu-import]').forEach(button=>button.addEventListener('click',()=>{
+  document.querySelectorAll('[data-youyu-import]').forEach(button=>button.addEventListener('click',async()=>{
     const action=button.dataset.youyuImport;
-    if(action==='csv'){switchView('transactions');el('importBtn').click();}
+    if(action==='csv'){el('importBtn').click();}
     if(action==='account'){switchView('accounts');el('addAccountBtn').click();}
-    if(action==='holding'){switchView('investments');}
+    if(action==='holding'){await switchView('investments');el('shotOpen').click();}
   }));
   document.querySelectorAll('[data-youyu-logout]').forEach(button=>button.addEventListener('click',async()=>{
     try{await api('/app/fm/api/logout',{method:'POST'});location.href='/app/fm/login.html';}catch(error){showToast(error.message);}
   }));
+}
+
+
+/* Production wealth dashboard, group mapping, read-only stress calculator. */
+const wealthGroups=[
+ {id:'cash',name:'现金与存款',color:'#83bbaa'},
+ {id:'stock',name:'股票与投资账户',color:'#4e87bb'},
+ {id:'fund',name:'基金与理财',color:'#bbac6e'},
+ {id:'home',name:'房产',color:'#246354'},
+ {id:'pension',name:'保障与养老',color:'#9689b3'},
+ {id:'other',name:'其他资产',color:'#aab6b6'}
+];
+function wealthGroup(a){
+ if(wealthGroups.some(g=>g.id===a.wealth_group))return a.wealth_group;
+ const c=String(a.category||'');
+ if(a.investment_linked)return 'stock';
+ if(/公积金|养老金|保险|养老|保障/.test(c))return 'pension';
+ if(/房产|不动产|住宅|住房/.test(c))return 'home';
+ if(/银行存款|活期|定期存款|现金|支付账户|微信|支付宝|货币基金/.test(c))return c.includes('货币基金')?'fund':'cash';
+ if(/股票|证券|ETF|etf|期权|投资账户|金融投资|投资资产/.test(c))return 'stock';
+ if(/基金|理财|债券/.test(c))return 'fund';
+ return 'other';
+}
+function wealthMetrics(accounts){
+ const groups=wealthGroups.map(g=>({...g,amount:0,count:0}));
+ let assets=0,liabilities=0,missingSource=0,needVerify=0,assetCount=0,foreign=0;
+ for(const a of accounts){
+  const v=Number(a.value_cny);if(!Number.isFinite(v)||v<0||a.deleted_at)continue;
+  if(!a.institution)missingSource++;
+  if(a.currency==='CNY'&&!a.investment_linked&&!a.last_reconciled)needVerify++;
+  if(a.kind==='liability'){liabilities+=v;continue;}
+  if(a.kind!=='asset')continue;
+  assets+=v;assetCount++;if(a.currency&&a.currency!=='CNY')foreign+=v;
+  const g=groups.find(x=>x.id===wealthGroup(a));g.amount+=v;g.count++;
+ }
+ return {groups,assets,liabilities,net:assets-liabilities,assetCount,missingSource,needVerify,foreign};
+}
+function renderWealthNetChange(){
+ const root=el('dashboardView');if(!root)return;
+ const foot=root.querySelector('.youyu-kpis .metric:first-child .metric-foot');if(!foot)return;
+ const point=trendData?.points?.at(-1),today=trendData?.today;
+ if(point&&today&&Number.isFinite(point.totals?.CNY?.netWorth)&&Number.isFinite(today.totals?.CNY?.netWorth)){
+  const diff=today.totals.CNY.netWorth-point.totals.CNY.netWorth;
+  foot.textContent=(diff>0?'+ ':'')+money.format(diff)+' · 较 '+point.day+' 日终';
+ }else foot.textContent='人民币 · 尚无可比日终快照';
+}
+function renderFamilyDashboard(){
+ const mix=el('youyuAllocation');if(!mix)return;
+ const m=wealthMetrics(state.accounts),total=m.assets;
+ let offset=0;
+ const segments=m.groups.filter(g=>g.amount>0).map(g=>{const from=offset;offset+=g.amount/total*100;return g.color+' '+from+'% '+offset+'%'});
+ const ring=segments.length?'conic-gradient('+segments.join(',')+')':'#e8efed';
+ const legend=m.groups.map(g=>'<div class="youyu-legend-row"><i style="background:'+g.color+'"></i><span>'+escapeHtml(g.name)+'</span><strong>'+((total?g.amount/total*100:0).toFixed(1))+'%</strong></div>').join('');
+ const property=m.groups.find(g=>g.id==='home').amount;
+ mix.innerHTML='<div class="youyu-allocation-layout"><div class="youyu-ring" style="background:'+ring+'" role="img" aria-label="总资产 '+escapeHtml(money.format(total))+' 的分类占比"><div class="youyu-ring-center"><span>总资产</span><strong>'+escapeHtml(total>=10000?(total/10000).toLocaleString('zh-CN',{maximumFractionDigits:1})+'万':money.format(total))+'</strong></div></div><div class="youyu-legend">'+legend+'</div></div><div class="youyu-mix-foot"><span>非房产资产</span><strong>'+escapeHtml(money.format(total-property))+'</strong></div>'+(m.assetCount?'<p class="youyu-data-note">投资账户包含其现金余额，计入投资账户而不重复计入现金。</p>':'<p class="youyu-data-note">尚无资产记录，请通过智能导入或手动添加。</p>');
+ const health=el('youyuHealth');if(health){
+  const cash=m.groups.find(g=>g.id==='cash').amount,top=m.groups.reduce((best,g)=>g.amount>best.amount?g:best,m.groups[0]);
+  const metrics=[['资产负债率',total>0?(m.liabilities/total*100).toFixed(1)+'%':'—'],['现金与存款',money.format(cash)],['最大资产类别占比',total>0?(top.amount/total*100).toFixed(1)+'%':'—']];
+  health.innerHTML='<div class="youyu-health-grid">'+metrics.map(([k,v])=>'<div><small>'+k+'</small><strong>'+escapeHtml(v)+'</strong></div>').join('')+'</div><p class="youyu-data-note">现金与存款包含定期存款，并非全部即时可用；'+(total>0?'最大类别：'+escapeHtml(top.name)+'。':'数据不足。')+'</p>';
+ }
+ const quality=el('youyuQuality');if(quality)quality.innerHTML='<p class="youyu-data-note">'+escapeHtml(m.missingSource+' 个账户未标记来源 · '+m.needVerify+' 个人民币非投资账户尚无余额核对记录。')+'</p><button class="link-btn" id="youyuQualityLink">检查数据中心</button>';
+ if(el('youyuQualityLink'))el('youyuQualityLink').onclick=()=>switchView('data');
+ const metricValues=document.querySelectorAll('#dashboardView .metric-value');
+ if(metricValues[1]){const foot=metricValues[1].closest('.metric')?.querySelector('.metric-foot');if(foot)foot.textContent='包含 '+m.assetCount+' 项已登记资产';}
+ renderWealthNetChange();
+}
+function calculateWealthStress(accounts,shocks){
+ let currentAssets=0,currentDebt=0,assets=0,debt=0,marketChange=0,fxChange=0;
+ for(const a of accounts){
+  const v=Number(a.value_cny);if(!Number.isFinite(v)||v<0||a.deleted_at||!['asset','liability'].includes(a.kind))continue;
+  const sign=a.kind==='asset'?1:-1;
+  const group=wealthGroup(a);
+  const local=a.kind==='asset'?Number(shocks[group]||0)/100:0;
+  const fx=a.currency&&a.currency!=='CNY'?Number(shocks.fx||0)/100:0;
+  const afterLocal=v*(1+local),after=afterLocal*(1+fx);
+  marketChange+=sign*(afterLocal-v);fxChange+=sign*(after-afterLocal);
+  if(sign===1){currentAssets+=v;assets+=after;}else{currentDebt+=v;debt+=after;}
+ }
+ const net=assets-debt,previous=currentAssets-currentDebt;
+ return {previous,net,delta:net-previous,assets,debt,marketChange,fxChange};
+}
+function renderWealthStress(){
+ const root=el('youyuStressResults');if(!root)return;
+ const shocks={};
+ for(const [id,key] of [['Stock','stock'],['Fund','fund'],['Home','home'],['Fx','fx']]){
+  const value=Number(el('youyuShock'+id).value);
+  shocks[key]=Number.isFinite(value)?value:0;
+  el('youyuShock'+id+'Value').textContent=(shocks[key]>0?'+':'')+shocks[key]+'%';
+ }
+ const result=calculateWealthStress(state.accounts,shocks),sign=result.delta>0?'+':'';
+ const rows=[['当前净资产',money.format(result.previous)],['模拟资产变化',money.format(result.marketChange)],['模拟汇率影响（含负债）',money.format(result.fxChange)],['情景下资产负债率',result.assets>0?(100*result.debt/result.assets).toFixed(1)+'%':'—']];
+ root.innerHTML='<div class="youyu-stress-result"><small>情景下家庭净资产</small><strong>'+escapeHtml(money.format(result.net))+'</strong><b class="'+(result.delta<0?'down':'up')+'">'+escapeHtml(sign+money.format(result.delta))+' · 相比当前</b><div class="youyu-stress-detail">'+rows.map(([k,v])=>'<div><span>'+k+'</span><b>'+escapeHtml(v)+'</b></div>').join('')+'</div></div><p class="youyu-data-note">仅影响对应资产类别及外币折算价值；其他资产及人民币负债保持原值，不考虑成交成本、利率、税费或杠杆的非线性影响。</p>';
+}
+
+/* User-provided balance table adapter; server revalidates every value. */
+const balanceTemplate='账户名称,类型,分类,机构,归属,人民币余额';
+function parseBalanceText(input,defaults={}){
+ if(typeof input!=='string'||input.length>160000)throw Error('余额表格最多 16 万字符');
+ const value=input.replace(/^\uFEFF/,'').trim();
+ if(!value)throw Error('请提供含表头的余额表格');
+ const delimiter=value.split(/\r?\n/,1)[0].includes('\t')?'\t':',';
+ const table=[];let row=[],field='',quoted=false,ended=false;
+ const cell=()=>{row.push(field);field='';ended=false};
+ const line=()=>{cell();if(row.some(v=>v.trim()))table.push(row);row=[];};
+ for(let i=0;i<value.length;i++){
+  const c=value[i];
+  if(quoted){if(c==='"'){if(value[i+1]==='"'){field+='"';i++;}else{quoted=false;ended=true;}}else field+=c;}
+  else if(c===delimiter)cell();
+  else if(c==='\n'||c==='\r'){if(c==='\r'&&value[i+1]==='\n')i++;line();}
+  else if(c==='"'&&!field&&!ended)quoted=true;
+  else if(ended||c==='"')throw Error('表格引号格式错误');
+  else field+=c;
+ }
+ if(quoted)throw Error('表格引号未闭合');line();
+ const headers=table.shift()?.map(v=>v.normalize('NFKC').trim().toLowerCase())||[];
+ const aliases={name:['账户名称','账户','资产名称','名称','name','account'],kind:['类型','性质','资产负债','kind','type'],category:['分类','类别','资产类别','category'],institution:['机构','来源机构','来源','institution'],ownerLabel:['归属','家庭归属','owner','ownerlabel'],amount:['人民币余额','余额(元)','余额','人民币金额','金额(元)','amount','value'],currency:['币种','currency']};
+ const columns=Object.fromEntries(Object.entries(aliases).map(([k,v])=>[k,headers.findIndex(h=>v.includes(h))]));
+ if(['name','kind','category','amount'].some(k=>columns[k]<0))throw Error('需要账户名称、类型、分类、人民币余额四列，请下载模板');
+ if(table.length<1||table.length>200)throw Error('每批须包含 1 至 200 条余额记录');
+ return table.map((r,i)=>{
+  const fail=msg=>{throw Error('第 '+(i+2)+' 行：'+msg)};
+  if(r.length!==headers.length)fail('列数与表头不一致；带逗号的字段请用双引号括起');
+  const get=k=>columns[k]<0?'':r[columns[k]].trim();
+  const kind={'资产':'asset','负债':'liability',asset:'asset',liability:'liability'}[get('kind').toLowerCase()];
+  if(!kind||!get('name')||!get('category'))fail('账户名称、类别或资产/负债类型无效');
+  if(get('currency')&&!['CNY','RMB','人民币'].includes(get('currency').toUpperCase()))fail('仅支持人民币余额，外币请使用原有账户流程');
+  let amount=get('amount').normalize('NFKC').replace(/^(?:¥|\uFFE5|CNY)\s*/i,'').trim();
+  if(/^(?:[1-9]\d{0,2})(?:,\d{3})+(?:\.\d{1,2})?$/.test(amount))amount=amount.replace(/,/g,'');
+  if(!/^(0|[1-9]\d{0,9})(\.\d{1,2})?$/.test(amount))fail('余额必须为非负数值，最多两位小数');
+  return {name:get('name'),kind,category:get('category'),institution:get('institution')||defaults.institution||'',ownerLabel:get('ownerLabel')||defaults.ownerLabel||'',amount};
+ });
+}
+let balanceDraft=null,balanceBusy=false,balanceHistorySeq=0;
+function resetBalanceDraft(clearStatus=true){
+ balanceDraft=null;el('youyuBatchConfirm').checked=false;el('youyuBalanceConfirmPanel').hidden=true;el('youyuBalanceCommit').disabled=true;
+ el('youyuImportSteps').querySelectorAll('span').forEach((node,i)=>node.classList.toggle('active',i===0));
+ if(clearStatus)el('youyuImportStatus').textContent='';
+}
+function lockBalance(busy){
+ balanceBusy=busy;
+ for(const id of ['youyuImportSource','youyuImportOwner','youyuBalanceText','youyuBalanceFile','youyuBalanceImage','youyuReadImage','youyuBalancePreview','youyuBalanceClear','youyuBatchConfirm'])el(id).disabled=busy;
+ el('youyuBalanceCommit').disabled=busy||!balanceDraft||!el('youyuBatchConfirm').checked;
+}
+function displayBalancePreview(p){
+ const labels={create:'新建账户',update:'更新余额',duplicate:'重复 / 无变化',conflict:'待处理冲突'};
+ const counts=[['新建',p.counts.created],['更新',p.counts.updated],['重复',p.counts.duplicates],['冲突',p.counts.conflicts]];
+ el('youyuImportCounts').innerHTML=counts.map(([k,v])=>'<div><small>'+k+'</small><strong>'+escapeHtml(v)+'</strong></div>').join('');
+ el('youyuImportRows').innerHTML=p.rows.map(row=>'<tr><td><strong>'+escapeHtml(row.name)+'</strong><br><small>'+escapeHtml((row.kind==='liability'?'负债':'资产')+' · '+row.category)+'</small></td><td>'+escapeHtml(row.institution||'未标记')+'<br><small>'+escapeHtml(row.ownerLabel||'未标记')+'</small></td><td>'+escapeHtml(row.beforeMinor===null?'—':txMoney(row.beforeMinor/100))+'</td><td>'+escapeHtml(txMoney(row.minor/100))+'</td><td><span class="tag '+(row.action==='conflict'?'warn':row.action==='duplicate'?'':'good')+'">'+labels[row.action]+'</span><br><small>'+escapeHtml(row.reason||'')+'</small></td></tr>').join('');
+ el('youyuBalanceConfirmPanel').hidden=false;
+ el('youyuBatchConfirm').checked=false;
+ el('youyuImportSteps').querySelectorAll('span').forEach((node,i)=>node.classList.toggle('active',i===1));
+ el('youyuImportStatus').textContent=p.counts.conflicts?'存在冲突，请修改表格或先核对原账户后重新预览。本批未写入。':p.counts.created+p.counts.updated?'预览完成，请认真核对后确认。':'所有余额及来源均未变化，无需写入。';
+}
+async function previewBalance(){
+ if(balanceBusy)return;
+ resetBalanceDraft();
+ lockBalance(true);el('youyuImportStatus').textContent='正在匹配已有账户…';
+ try{
+  const rows=parseBalanceText(el('youyuBalanceText').value,{institution:el('youyuImportSource').value.trim(),ownerLabel:el('youyuImportOwner').value.trim()});
+  const p=await api('/app/fm/api/data-center/imports/preview',jsonWrite('POST',{rows}));
+  displayBalancePreview(p);
+  if(!p.counts.conflicts&&p.counts.created+p.counts.updated>0){
+   const bytes=crypto.getRandomValues(new Uint8Array(16));
+   balanceDraft={rows,previewHash:p.previewHash,requestId:Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join(''),confirm:true};
+  }
+ }catch(e){el('youyuImportStatus').textContent=e.message;}
+ finally{lockBalance(false);}
+}
+async function commitBalance(){
+ if(balanceBusy||!balanceDraft||!el('youyuBatchConfirm').checked)return;
+ lockBalance(true);el('youyuImportStatus').textContent='正在原子入账…';
+ try{
+  const result=await api('/app/fm/api/data-center/imports/commit',jsonWrite('POST',balanceDraft));
+  resetBalanceDraft(false);
+  el('youyuBalanceText').value='';el('youyuBalanceFile').value='';
+  const message='已入账：新建 '+result.created+' 项，更新 '+result.updated+' 项，跳过 '+result.duplicates+' 项。没有生成收支流水。';
+  el('youyuImportStatus').textContent=message;
+  el('youyuImportSteps').querySelectorAll('span').forEach((node,i)=>node.classList.toggle('active',i===2));
+  showToast(message);
+  try{await loadAccounts();await Promise.all([loadSummary(),loadTrend(),loadDataCenter(),loadBalanceHistory()]);}
+  catch(error){showToast('已入账，部分视图刷新失败，请重新打开页面核对');}
+ }catch(e){el('youyuImportStatus').textContent=e.message+'。如预览已过期请重新预览；网络错误可重试同一次请求。';}
+ finally{lockBalance(false);}
+}
+async function loadBalanceHistory(){
+ const root=el('youyuImportHistory');if(!root)return;
+ const seq=++balanceHistorySeq;
+ try{
+  const payload=await api('/app/fm/api/data-center/imports');
+  if(seq!==balanceHistorySeq)return;
+  root.innerHTML=payload.batches.length?'<div class="table-wrap"><table><thead><tr><th>确认时间</th><th>新建</th><th>更新</th><th>重复</th></tr></thead><tbody>'+payload.batches.map(b=>'<tr><td>'+escapeHtml(new Date(b.createdAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}))+'</td><td>'+escapeHtml(b.created)+'</td><td>'+escapeHtml(b.updated)+'</td><td>'+escapeHtml(b.duplicates)+'</td></tr>').join('')+'</tbody></table></div>':'暂无余额导入记录。';
+ }catch(error){if(seq===balanceHistorySeq)root.textContent='导入记录加载失败：'+error.message;}
+}
+function bindWealthFeatures(){
+ document.querySelectorAll('[data-wealth-report]').forEach(button=>button.addEventListener('click',()=>switchView('reports',button.dataset.wealthReport)));
+ el('youyuOwnerFilter').addEventListener('change',applyAccountFilters);
+ for(const id of ['Stock','Fund','Home','Fx'])el('youyuShock'+id).addEventListener('input',renderWealthStress);
+ el('youyuStressReset').addEventListener('click',()=>{for(const id of ['Stock','Fund','Home','Fx'])el('youyuShock'+id).value='0';renderWealthStress();});
+ el('youyuRiskJump').addEventListener('click',()=>{el('youyuStressPanel').open=true;el('youyuStressPanel').scrollIntoView({behavior:'smooth',block:'start'});});
+ el('youyuAiSettings').addEventListener('click',async()=>{await aiOpen();aiTab('settings');});
+ document.querySelectorAll('[data-youyu-source]').forEach(button=>button.addEventListener('click',()=>{
+  if(balanceBusy)return;
+  if(!el('youyuImportSource').value.trim())el('youyuImportSource').value=button.dataset.youyuSource;
+  resetBalanceDraft();el('youyuImportPanel').scrollIntoView({behavior:'smooth',block:'start'});el('youyuImportSource').focus({preventScroll:true});
+ }));
+ for(const id of ['youyuImportSource','youyuImportOwner','youyuBalanceText'])el(id).addEventListener('input',()=>resetBalanceDraft());
+ el('youyuBalanceFile').addEventListener('change',async()=>{
+  const file=el('youyuBalanceFile').files[0];if(!file||balanceBusy)return;
+  resetBalanceDraft();lockBalance(true);
+  try{if(file.size>500000||!/\.(csv|tsv|txt)$/i.test(file.name))throw Error('请选择不超过 500 KB 的 CSV、TSV 或文本文件');const bytes=await file.arrayBuffer();let content;try{content=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{content=new TextDecoder('gb18030',{fatal:true}).decode(bytes);}if(content.length>160000)throw Error('表格过长，请分批导入');el('youyuBalanceText').value=content;el('youyuImportStatus').textContent='表格已载入，可修改后预览。';}catch(e){el('youyuImportStatus').textContent=e.message;}finally{lockBalance(false);}
+ });
+ el('youyuReadImage').addEventListener('click',async()=>{
+  if(balanceBusy)return;
+  const file=el('youyuBalanceImage').files[0],status=el('youyuOcrStatus');
+  if(!file||!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>12*1024*1024){status.textContent='请选择 12 MB 以内 PNG、JPG 或 WebP 图片';return;}
+  lockBalance(true);status.textContent='正在本机识别，图片不上传…';
+  try{const result=await shotRecognize(file);el('youyuOcrText').hidden=false;el('youyuOcrText').value=String(result).slice(0,20000);status.textContent='识别完成，请把需要的账户、类别和金额整理成下方标准表格，再预览；不会自动写入。';}
+  catch(e){status.textContent='识别失败，可手动填写余额表格。';}finally{lockBalance(false);}
+ });
+ el('youyuBalanceTemplate').addEventListener('click',()=>{
+  const url=URL.createObjectURL(new Blob(['\uFEFF'+balanceTemplate+'\r\n'],{type:'text/csv;charset=utf-8'})),link=document.createElement('a');
+  link.href=url;link.download='有鱼余额导入模板.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ });
+ el('youyuBalancePreview').addEventListener('click',previewBalance);
+ el('youyuBalanceCommit').addEventListener('click',commitBalance);
+ el('youyuBatchConfirm').addEventListener('change',()=>lockBalance(balanceBusy));
+ el('youyuBalanceClear').addEventListener('click',()=>{if(balanceBusy)return;el('youyuBalanceText').value='';el('youyuBalanceFile').value='';el('youyuBalanceImage').value='';el('youyuOcrText').value='';el('youyuOcrText').hidden=true;el('youyuOcrStatus').textContent='';resetBalanceDraft();});
+ el('youyuImportHistoryRefresh').addEventListener('click',loadBalanceHistory);
 }
 
 start().catch(error => { document.querySelector('.sync').textContent='数据加载失败，请重试'; showToast(error.message); });
